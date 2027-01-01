@@ -483,3 +483,188 @@ final class SafetyStopLogTests: XCTestCase {
         XCTAssertEqual(log.records(asOf: t0).filter { $0.ownerUID == 501 }, [mine])
     }
 }
+
+final class LowBatteryResumeQueueTests: XCTestCase {
+    private let t0 = Date(timeIntervalSince1970: 1_000_000)
+    private let appClient = ClientID(rawValue: "app-501")
+    private let cliClient = ClientID(rawValue: "cli-501")
+    private let agentClient = ClientID(rawValue: "agent-501")
+    private let otherClient = ClientID(rawValue: "cli-502")
+
+    private func makeSession(
+        id: UUID = UUID(),
+        kind: SessionKind = .indefinite,
+        owner: ClientID? = nil,
+        ownerUID: UInt32 = 501,
+        persistence: SessionPersistence = .detached,
+        origin: SessionOrigin = .manual,
+        triggerID: UUID? = nil,
+        wakeMode: WakeMode = .clamshell,
+        keepsDisksAwake: Bool = false
+    ) -> Session {
+        Session(id: id, kind: kind, owner: owner ?? cliClient, ownerUID: ownerUID,
+                persistence: persistence, origin: origin, startedAt: t0,
+                triggerID: triggerID, wakeMode: wakeMode, keepsDisksAwake: keepsDisksAwake)
+    }
+
+    private var chargedFull: BatteryState {
+        BatteryState(percentage: 100, source: .acPower, isCharged: true)
+    }
+
+    private var chargingAt80: BatteryState {
+        BatteryState(percentage: 80, source: .acPower, isCharged: false)
+    }
+
+    private var onBattery100: BatteryState {
+        BatteryState(percentage: 100, source: .battery, isCharged: false)
+    }
+
+    func testRestoresCapturedSessionsVerbatimOnceChargedOnAC() {
+        var queue = LowBatteryResumeQueue()
+        let cliSession = makeSession(kind: .indefinite, owner: cliClient, ownerUID: 501,
+                                     persistence: .detached, origin: .manual,
+                                     wakeMode: .systemAndDisplay, keepsDisksAwake: true)
+        let appSession = makeSession(kind: .duration(until: t0.addingTimeInterval(3600)),
+                                     owner: appClient, ownerUID: 501,
+                                     persistence: .clientBound, origin: .manual,
+                                     wakeMode: .clamshell, keepsDisksAwake: false)
+        queue.capture([cliSession, appSession])
+
+        // Still charging below 100% -> not ready yet (nil).
+        XCTAssertNil(queue.eligibleToRestore(
+            battery: chargingAt80, threshold: 100, safetyOutcome: .none,
+            activeSessions: [], liveConnectionsByClient: [appClient: 1],
+            liveAgentConnectionsByUser: [501: 1], now: t0.addingTimeInterval(600)))
+
+        // Unplugged even at 100% -> not ready yet (nil).
+        XCTAssertNil(queue.eligibleToRestore(
+            battery: onBattery100, threshold: 100, safetyOutcome: .none,
+            activeSessions: [], liveConnectionsByClient: [appClient: 1],
+            liveAgentConnectionsByUser: [501: 1], now: t0.addingTimeInterval(600)))
+
+        // Plugged in and at 80% with threshold 80 -> restores both sessions intact.
+        let restored = queue.eligibleToRestore(
+            battery: chargingAt80, threshold: 80, safetyOutcome: .none,
+            activeSessions: [], liveConnectionsByClient: [appClient: 1],
+            liveAgentConnectionsByUser: [501: 1], now: t0.addingTimeInterval(600))
+        XCTAssertEqual(restored, [cliSession, appSession])
+    }
+
+    func testDoesNotRestoreDuringThermalWarningOrBreach() {
+        var queue = LowBatteryResumeQueue()
+        queue.capture([makeSession()])
+
+        XCTAssertNil(queue.eligibleToRestore(
+            battery: chargedFull, threshold: 100,
+            safetyOutcome: .warn(reason: .thermal, actAt: t0.addingTimeInterval(60)),
+            activeSessions: [], liveConnectionsByClient: [:],
+            liveAgentConnectionsByUser: [501: 1], now: t0.addingTimeInterval(60)))
+
+        XCTAssertNil(queue.eligibleToRestore(
+            battery: chargedFull, threshold: 100,
+            safetyOutcome: .stopAll(reason: .thermal),
+            activeSessions: [], liveConnectionsByClient: [:],
+            liveAgentConnectionsByUser: [501: 1], now: t0.addingTimeInterval(60)))
+    }
+
+    func testSkipsExpiredDeadlinesInactiveSchedulesDisconnectedClientsAndMissingAgents() {
+        var queue = LowBatteryResumeQueue()
+        let expiredDuration = makeSession(kind: .duration(until: t0.addingTimeInterval(60)))
+        let expiredLease = makeSession(kind: .lease(expires: t0.addingTimeInterval(60)))
+        let disconnectedClientBound = makeSession(owner: appClient, persistence: .clientBound)
+        let missingAgentKind = makeSession(kind: .whileProcessRunning(processName: "claude"),
+                                           owner: agentClient, ownerUID: 501)
+        let schedule = TriggerSchedule(dayMask: TriggerSchedule.weekdays,
+                                       startMinute: 9 * 60, endMinute: 10 * 60)
+        let outsideSchedule = makeSession(kind: .whileOnSchedule(schedule), owner: agentClient, ownerUID: 501)
+        let survivor = makeSession(kind: .indefinite, owner: cliClient, persistence: .detached)
+
+        queue.capture([expiredDuration, expiredLease, disconnectedClientBound,
+                       missingAgentKind, outsideSchedule, survivor])
+
+        // Pick a Saturday at 12:00 well after t0 + 60.
+        var parts = DateComponents()
+        parts.year = 2026; parts.month = 8; parts.day = 15 // Saturday
+        parts.hour = 12; parts.minute = 0
+        let later = Calendar.current.date(from: parts)!
+
+        let restored = queue.eligibleToRestore(
+            battery: chargedFull, threshold: 100, safetyOutcome: .none,
+            activeSessions: [],
+            liveConnectionsByClient: [:], // appClient disconnected
+            liveAgentConnectionsByUser: [:], // no agent connected
+            now: later)
+        XCTAssertEqual(restored, [survivor])
+
+        // Even with an agent connected, the inactive schedule is still skipped.
+        let withAgent = queue.eligibleToRestore(
+            battery: chargedFull, threshold: 100, safetyOutcome: .none,
+            activeSessions: [],
+            liveConnectionsByClient: [:],
+            liveAgentConnectionsByUser: [501: 1],
+            now: later)
+        XCTAssertEqual(withAgent, [missingAgentKind, survivor])
+    }
+
+    func testReturnsNonNilEmptyWhenAllPendingSessionsExpiredSoCallerClearsQueue() {
+        var queue = LowBatteryResumeQueue()
+        queue.capture([makeSession(kind: .duration(until: t0.addingTimeInterval(60)))])
+
+        let restored = queue.eligibleToRestore(
+            battery: chargedFull, threshold: 100, safetyOutcome: .none,
+            activeSessions: [], liveConnectionsByClient: [:],
+            liveAgentConnectionsByUser: [501: 1], now: t0.addingTimeInterval(120))
+        XCTAssertEqual(restored, [])
+    }
+
+    func testSkipsTriggerSessionAlreadyRepresentedByALiveSession() {
+        let ruleID = UUID()
+        let stopped = makeSession(kind: .indefinite, owner: agentClient,
+                                  origin: .trigger, triggerID: ruleID)
+        let refired = makeSession(kind: .indefinite, owner: agentClient,
+                                  origin: .trigger, triggerID: ruleID)
+        var queue = LowBatteryResumeQueue()
+        queue.capture([stopped])
+
+        let restored = queue.eligibleToRestore(
+            battery: chargedFull, threshold: 100, safetyOutcome: .none,
+            activeSessions: [refired], liveConnectionsByClient: [:],
+            liveAgentConnectionsByUser: [501: 1], now: t0.addingTimeInterval(600))
+        XCTAssertEqual(restored, [])
+    }
+
+    func testCancellationAndDisconnectScopeCorrectly() {
+        let mineCLI = makeSession(owner: cliClient, ownerUID: 501, persistence: .detached)
+        let mineApp = makeSession(owner: appClient, ownerUID: 501, persistence: .clientBound)
+        let mineAgent = makeSession(kind: .whileExternalDisplay, owner: agentClient, ownerUID: 501)
+        let theirs = makeSession(owner: otherClient, ownerUID: 502, persistence: .detached)
+
+        // clientDisconnected drops only clientBound for that owner.
+        var q1 = LowBatteryResumeQueue()
+        q1.capture([mineCLI, mineApp, theirs])
+        q1.clientDisconnected(appClient)
+        XCTAssertEqual(q1.pending, [mineCLI, theirs])
+
+        // agentDisappeared drops only agent-evaluated sessions for that uid.
+        var q2 = LowBatteryResumeQueue()
+        q2.capture([mineCLI, mineAgent, theirs])
+        q2.agentDisappeared(userID: 501)
+        XCTAssertEqual(q2.pending, [mineCLI, theirs])
+
+        // cancel(ownedBy:) drops only that client's pending sessions.
+        var q3 = LowBatteryResumeQueue()
+        q3.capture([mineCLI, mineApp, theirs])
+        q3.cancel(ownedBy: cliClient)
+        XCTAssertEqual(q3.pending, [mineApp, theirs])
+
+        // cancel(ownerUID:) drops all pending sessions for that user without touching other accounts.
+        var q4 = LowBatteryResumeQueue()
+        q4.capture([mineCLI, mineApp, theirs])
+        q4.cancel(ownerUID: 501)
+        XCTAssertEqual(q4.pending, [theirs])
+
+        // clear() drops everything.
+        q4.clear()
+        XCTAssertTrue(q4.isEmpty)
+    }
+}

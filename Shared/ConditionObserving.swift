@@ -313,5 +313,6 @@ struct ObserverSet {
     var vpn: VPNObserving
     var usbDevice: USBDeviceObserving
     var acPower: ConditionReading
+    var battery: BatteryState
     var cpuBusy: CPUBusyReading
 }

@@ -56,6 +56,21 @@ final class CLICommandParsingTests: XCTestCase {
         XCTAssertEqual(kind, .whileOnACPower)
     }
 
+    func testOnWhileBatteryChargedAcceptsValidRangeAndRejectsInvalidValues() {
+        for value in [80, 90, 100] {
+            guard case .success(.on(let kind, _, _)) =
+                    parseCLIArguments(["on", "--while-battery-charged", "\(value)"]) else {
+                return XCTFail("expected .on for --while-battery-charged \(value)")
+            }
+            XCTAssertEqual(kind, .whileBatteryCharged(minimumPercentage: value))
+        }
+        for bad in ["79", "101", "0", "abc"] {
+            guard case .failure = parseCLIArguments(["on", "--while-battery-charged", bad]) else {
+                return XCTFail("expected failure for --while-battery-charged \(bad)")
+            }
+        }
+    }
+
     /// `--while-vpn` takes no value, for the reason `--while-display` does not:
     /// the condition is "any VPN", so there is nothing to name.
     func testOnWhileVPN() {
@@ -542,7 +557,8 @@ final class CLISessionKindReachabilityTests: XCTestCase {
         let invocations: [[String]] = [
             [], ["--for", "2h"], ["--until", "17:00"],
             ["--while-app", "com.apple.dt.Xcode"], ["--while-process", "claude"],
-            ["--while-display"], ["--while-ac-power"], ["--while-cpu-busy", "30"],
+            ["--while-display"], ["--while-ac-power"], ["--while-battery-charged", "100"],
+            ["--while-cpu-busy", "30"],
             ["--while-volume", "Backup"], ["--while-subnet", "192.168.1.0/24"],
             ["--while-vpn"], ["--while-usb", "05ac:024f"],
             ["--while-schedule", "weekdays 09:00-18:00"],

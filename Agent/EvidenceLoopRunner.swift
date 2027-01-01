@@ -142,6 +142,7 @@ final class EvidenceLoopRunner {
         // must agree about the instant, or a schedule could start a session on
         // one clock and be ended by the other in the same pass.
         let now = Date()
+        let battery = PowerControl.batteryState()
         let observers = ObserverSet(appRunning: appRunning,
                                     display: display,
                                     processRunning: processRunning,
@@ -150,7 +151,8 @@ final class EvidenceLoopRunner {
                                     networkAddress: networkAddress,
                                     vpn: vpn,
                                     usbDevice: usbDevice,
-                                    acPower: PowerControl.batteryState().source.acPowerReading,
+                                    acPower: battery.source.acPowerReading,
+                                    battery: battery,
                                     cpuBusy: cpuObserver.currentBusy())
 
         let ended = sessionsToEnd(sessions, observers: observers,

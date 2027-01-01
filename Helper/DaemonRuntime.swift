@@ -66,6 +66,10 @@ final class DaemonRuntime {
     /// The bounds are the log's own (`Shared/SafetyStopLog.swift`), where they
     /// are testable — `Helper/` is not reachable from the test target.
     private var safetyStops = SafetyStopLog()
+    /// Sessions ended by the low-battery guard waiting to be restored once
+    /// this Mac is plugged in and charged to `safety.config.batteryResumeThreshold`.
+    /// Confined to `queue` alongside `sessions`, `safety`, and `safetyStops`.
+    private var pendingResume = LowBatteryResumeQueue()
     /// The daemon's single, process-lifetime holder for **both** power
     /// mechanisms. Confined to `queue` exactly like the two engines above:
     /// `PowerPlanHolder` is explicitly not thread-safe, and the live
@@ -187,12 +191,13 @@ final class DaemonRuntime {
             // beyond the unconditional sweep `apply` always performs at the
             // end of every event.
             _ = sessions.apply(.tick, now: now)
-            let powerSource = observer.batteryState().source
+            let battery = observer.batteryState()
             let liveAgentConnections = liveAgentConnectionsByUser[session.ownerUID, default: 0]
             switch sessions.startSession(
                 session, now: now,
                 liveAgentConnections: liveAgentConnections,
-                onACPower: powerSource == .acPower,
+                onACPower: battery.source == .acPower,
+                batteryState: battery,
                 triggersSuppressed: safety.triggersSuppressed) {
             case .admitted:
                 guard applyLocked() else {
@@ -220,6 +225,9 @@ final class DaemonRuntime {
                     _ = sessions.apply(.stop(id: session.id), now: now)
                     _ = applyLocked()
                     return .failed
+                }
+                if session.origin == .manual {
+                    pendingResume.cancel(ownerUID: session.ownerUID)
                 }
                 return .started
             case .ownerLimitReached:
@@ -262,6 +270,7 @@ final class DaemonRuntime {
                                                            role: role, among: sessions.sessions)
             if authorization == .authorized {
                 _ = sessions.apply(.stop(id: id), now: Date())
+                pendingResume.cancel(ownerUID: uid)
                 _ = applyLocked()
             }
             return authorization
@@ -290,6 +299,11 @@ final class DaemonRuntime {
                 // pass, so match on the id to count only real stops.
                 let ended = sessions.apply(.stop(id: id), now: Date())
                 if ended.contains(where: { $0.id == id }) { stopped += 1 }
+            }
+            if all {
+                pendingResume.clear()
+            } else {
+                pendingResume.cancel(ownedBy: requestedBy)
             }
             _ = applyLocked()
             return stopped
@@ -339,6 +353,7 @@ final class DaemonRuntime {
     func prepareForRemoval() -> (stopped: Int, sleepRestored: Bool) {
         queue.sync {
             let ended = sessions.apply(.stopAll, now: Date())
+            pendingResume.clear()
             _ = applyLocked()
             let wrote = PowerControl.setSleepDisabled(false)
             let restored = DaemonRemoval.sleepWasRestored(
@@ -505,6 +520,7 @@ final class DaemonRuntime {
     func clientDisconnected(_ owner: ClientID) {
         queue.sync {
             guard Self.decrementToZero(&liveConnectionsByClient, key: owner) else { return }
+            pendingResume.clientDisconnected(owner)
             let ended = sessions.apply(.clientDisconnected(owner), now: Date())
             if !ended.isEmpty { helperLogger.log("Client \(owner.rawValue) left; ended \(ended.count) session(s)") }
             _ = applyLocked()
@@ -528,6 +544,7 @@ final class DaemonRuntime {
     func agentConnectionClosed(userID: UInt32) {
         queue.sync {
             guard Self.decrementToZero(&liveAgentConnectionsByUser, key: userID) else { return }
+            pendingResume.agentDisappeared(userID: userID)
             let ended = sessions.apply(.agentDisappeared(userID: userID), now: Date())
             if !ended.isEmpty {
                 helperLogger.log("Last agent connection for uid \(userID) gone; ended \(ended.count) unverifiable session(s)")
@@ -659,6 +676,10 @@ final class DaemonRuntime {
             helperLogger.log("Safety config reloaded from uid \(userID)")
             safety.config = freshConfig
         }
+        if !safety.config.resumeWhenBatteryCharged && !pendingResume.isEmpty {
+            pendingResume.clear()
+            helperLogger.log("Cleared pending low-battery resume queue because auto-resume was switched off")
+        }
 
         let battery = observer.batteryState()
         let onBattery = battery.source == .battery
@@ -684,6 +705,10 @@ final class DaemonRuntime {
             if !ended.isEmpty {
                 helperLogger.log("AC power unavailable; ended \(ended.count) AC-bound session(s)")
             }
+        }
+        let endedBatteryCharged = sessions.apply(.batteryStateObserved(battery), now: now)
+        if !endedBatteryCharged.isEmpty {
+            helperLogger.log("Battery no longer meets charged threshold; ended \(endedBatteryCharged.count) session(s)")
         }
 
         let oldest = sessions.sessions.map { now.timeIntervalSince($0.startedAt) }.max()
@@ -720,6 +745,52 @@ final class DaemonRuntime {
                 SafetyStopRecord(sessionID: $0.id, ownerUID: $0.ownerUID,
                                  reason: reason, endedAt: now)
             }, now: now)
+
+            if reason == .lowBattery, safety.config.resumeWhenBatteryCharged, !ended.isEmpty {
+                pendingResume.capture(ended)
+                helperLogger.log("Queued \(ended.count) session(s) to resume once battery reaches \(self.safety.config.batteryResumeThreshold)% on AC power")
+            } else if reason != .lowBattery {
+                pendingResume.clear()
+            }
+        }
+
+        if safety.config.resumeWhenBatteryCharged,
+           let restorable = pendingResume.eligibleToRestore(
+               battery: battery,
+               threshold: safety.config.batteryResumeThreshold,
+               safetyOutcome: outcome,
+               activeSessions: sessions.sessions,
+               liveConnectionsByClient: liveConnectionsByClient,
+               liveAgentConnectionsByUser: liveAgentConnectionsByUser,
+               now: now) {
+            if restorable.isEmpty {
+                pendingResume.clear()
+                helperLogger.log("Battery charged, but all previously stopped sessions expired or are no longer eligible")
+            } else {
+                var admittedIDs: [UUID] = []
+                for session in restorable {
+                    let liveAgents = liveAgentConnectionsByUser[session.ownerUID, default: 0]
+                    if sessions.startSession(session, now: now,
+                                             liveAgentConnections: liveAgents,
+                                             onACPower: battery.source == .acPower,
+                                             batteryState: battery,
+                                             triggersSuppressed: false) == .admitted {
+                        admittedIDs.append(session.id)
+                    }
+                }
+                if admittedIDs.isEmpty {
+                    pendingResume.clear()
+                } else if applyLocked() {
+                    pendingResume.clear()
+                    helperLogger.log("Auto-resumed \(admittedIDs.count) session(s) after battery charged")
+                } else {
+                    for id in admittedIDs {
+                        _ = sessions.apply(.stop(id: id), now: now)
+                    }
+                    _ = applyLocked()
+                    helperLogger.error("Auto-resume failed to apply power plan; will retry on next tick")
+                }
+            }
         }
 
         _ = applyLocked()

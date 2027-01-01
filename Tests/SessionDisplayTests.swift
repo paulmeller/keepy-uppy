@@ -37,6 +37,30 @@ final class SessionDisplayTests: XCTestCase {
         XCTAssertEqual(remainingTimeText(for: session(.whileOnACPower), now: t0), "While on AC power")
     }
 
+    func testWhileBatteryChargedShowsItsCondition() {
+        XCTAssertEqual(remainingTimeText(for: session(.whileBatteryCharged(minimumPercentage: 100)), now: t0),
+                       "While battery is fully charged")
+        XCTAssertEqual(remainingTimeText(for: session(.whileBatteryCharged(minimumPercentage: 80)), now: t0),
+                       "While battery is at least 80% on AC power")
+    }
+
+    func testBatteryAutoResumeFootnoteReflectsConfig() {
+        var config = SafetyConfig.default
+        XCTAssertNil(batteryAutoResumeFootnote(config))
+
+        config.resumeWhenBatteryCharged = true
+        config.batteryResumeThreshold = 100
+        let fullNote = batteryAutoResumeFootnote(config) ?? ""
+        XCTAssertTrue(fullNote.contains("fully charged"), fullNote)
+
+        config.batteryResumeThreshold = 80
+        let eightyNote = batteryAutoResumeFootnote(config) ?? ""
+        XCTAssertTrue(eightyNote.contains("80%"), eightyNote)
+
+        config.batteryCutoff = nil
+        XCTAssertNil(batteryAutoResumeFootnote(config))
+    }
+
     /// The row has to name the threshold, because the threshold is now the
     /// user's to pick: two `--while-cpu-busy` sessions with different numbers
     /// would otherwise be one indistinguishable row repeated, in the one place
@@ -2586,7 +2610,8 @@ final class SettingsPreferenceRoundTripTests: XCTestCase {
 
     private static let distinctiveSafetyConfig = SafetyConfig(
         thermalSensitivity: .cautious, batteryCutoff: 37, maxSessionDuration: 3 * 3600,
-        lidClosedStricter: false, gracePeriod: 42, cooldown: 43, batteryHysteresis: 7)
+        lidClosedStricter: false, gracePeriod: 42, cooldown: 43, batteryHysteresis: 7,
+        resumeWhenBatteryCharged: true, batteryResumeThreshold: 85)
 
     /// Every field away from its default, `effect` included — which also makes
     /// this the one preference round trip that exercises `TriggerRule`'s

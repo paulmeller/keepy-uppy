@@ -231,6 +231,7 @@ private enum OnOption: String, CaseIterable {
     case whileProcess = "--while-process"
     case whileDisplay = "--while-display"
     case whileACPower = "--while-ac-power"
+    case whileBatteryCharged = "--while-battery-charged"
     case whileCPUBusy = "--while-cpu-busy"
     case whileVolume = "--while-volume"
     case whileSubnet = "--while-subnet"
@@ -266,6 +267,8 @@ private enum OnOption: String, CaseIterable {
         case .whileDisplay, .whileACPower, .whileVPN: return rawValue
         case .whileCPUBusy:
             return "\(rawValue) \(cpuBusyPercentageRange.lowerBound)-\(cpuBusyPercentageRange.upperBound)"
+        case .whileBatteryCharged:
+            return "\(rawValue) \(BatteryState.chargedThresholdRange.lowerBound)-\(BatteryState.chargedThresholdRange.upperBound)"
         }
     }
 }
@@ -389,6 +392,12 @@ private func parseOn(_ args: [String], now: Date) -> Result<CLICommand, CLIParse
             kind = .whileExternalDisplay
         case .whileACPower:
             kind = .whileOnACPower
+        case .whileBatteryCharged:
+            switch scanner.value(for: token).flatMap(parseBatteryChargedPercentage) {
+            case .success(let minimumPercentage):
+                kind = .whileBatteryCharged(minimumPercentage: minimumPercentage)
+            case .failure(let error): return .failure(error)
+            }
         case .whileVPN:
             kind = .whileVPNActive
         case .whileUSB:
@@ -801,6 +810,18 @@ func parseCPUBusyPercentage(_ string: String) -> Result<Double, CLIParseError> {
                 + "e.g. 30 for 30% busy"))
     }
     return .success(Double(percentage) / 100)
+}
+
+/// Accepts a whole percentage in `BatteryState.chargedThresholdRange` (80–100)
+/// for `--while-battery-charged`.
+func parseBatteryChargedPercentage(_ string: String) -> Result<Int, CLIParseError> {
+    let range = BatteryState.chargedThresholdRange
+    guard let percentage = Int(string), range.contains(percentage) else {
+        return .failure(CLIParseError(
+            message: "invalid --while-battery-charged threshold '\(string)' — use a whole percentage from "
+                + "\(range.lowerBound) to \(range.upperBound), e.g. 100 or 80"))
+    }
+    return .success(percentage)
 }
 
 /// Accepts an IPv4 address or CIDR block, and hands back **what was typed**.

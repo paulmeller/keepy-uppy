@@ -61,11 +61,35 @@ struct SafetySettingsTab: View {
                 }
 
                 Toggle("Stop earlier while the lid is closed", isOn: $config.lidClosedStricter)
+
+                Toggle("Resume automatically when charged", isOn: $config.resumeWhenBatteryCharged)
+                    .disabled(config.batteryCutoff == nil)
+
+                if config.resumeWhenBatteryCharged && config.batteryCutoff != nil {
+                    LabeledContent("Resume at") {
+                        Text("\(config.batteryResumeThreshold)%")
+                            .monospacedDigit()
+                        Stepper(
+                            value: $config.batteryResumeThreshold,
+                            in: BatteryState.chargedThresholdRange,
+                            step: 5
+                        ) {
+                            EmptyView()
+                        }
+                        .labelsHidden()
+                    }
+                }
             } header: {
                 Text("Battery")
             } footer: {
-                Text(batteryGuardFootnote(config))
-                    .settingsFootnote()
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(batteryGuardFootnote(config))
+                        .settingsFootnote()
+                    if let resumeNote = batteryAutoResumeFootnote(config) {
+                        Text(resumeNote)
+                            .settingsFootnote()
+                    }
+                }
             }
 
             Section {

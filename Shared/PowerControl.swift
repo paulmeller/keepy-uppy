@@ -53,8 +53,51 @@ extension PowerSource {
 }
 
 struct BatteryState: Equatable {
+    /// Allowed percentage thresholds for "battery is charged" (both the
+    /// `.batteryCharged` trigger / `.whileBatteryCharged` session kind and
+    /// low-battery auto-resume). 80% accommodates macOS Optimized Battery
+    /// Charging ("Charging on Hold"); 100% requires a full charge.
+    static let chargedThresholdRange = 80...100
+    static let defaultChargedThreshold = 100
+
     let percentage: Int?
     let source: PowerSource
+    /// Whether IOKit explicitly reports `kIOPSIsChargedKey` (`"Is Charged"`).
+    /// Useful when macOS considers a plugged-in battery full even if the
+    /// reported percentage is rounded (e.g. 99%) or temporarily absent.
+    let isCharged: Bool
+
+    init(percentage: Int?, source: PowerSource, isCharged: Bool) {
+        self.percentage = percentage
+        self.source = source
+        self.isCharged = isCharged
+    }
+
+    /// "Is this Mac on AC power and charged to at least `minimumPercentage`
+    /// (or reported fully charged by IOKit)?" as a tri-state `ConditionReading`.
+    ///
+    /// Follows `ConditionReading`'s safety rule:
+    /// * `.unknown` source (failed IOKit read) -> `.undetermined`, so a hiccup
+    ///   neither fires a trigger nor ends a live `.whileBatteryCharged` session.
+    /// * `.battery` (unplugged) -> `.absent`, even at 100%.
+    /// * `.acPower` with `isCharged == true` -> `.present`.
+    /// * `.acPower` with a known `percentage` -> `.present` iff `percentage >= minimumPercentage`.
+    /// * `.acPower` with neither `isCharged` nor a percentage (e.g., a desktop
+    ///   Mac with no battery, or a partial IOKit read) -> `.undetermined`, so
+    ///   it never fires a trigger or admits a session, and a partial read on a
+    ///   laptop never falsely ends a live one.
+    func chargedReading(minimumPercentage: Int = Self.defaultChargedThreshold) -> ConditionReading {
+        switch source {
+        case .unknown:
+            return .undetermined
+        case .battery:
+            return .absent
+        case .acPower:
+            if isCharged { return .present }
+            guard let percentage else { return .undetermined }
+            return ConditionReading(percentage >= minimumPercentage)
+        }
+    }
 }
 
 enum PowerControl {
@@ -81,7 +124,7 @@ enum PowerControl {
         guard let blob = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
               let sources = IOPSCopyPowerSourcesList(blob)?.takeRetainedValue() as? [CFTypeRef]
         else {
-            return BatteryState(percentage: nil, source: .unknown)
+            return BatteryState(percentage: nil, source: .unknown, isCharged: false)
         }
         for source in sources {
             guard let description = IOPSGetPowerSourceDescription(blob, source)?
@@ -89,7 +132,7 @@ enum PowerControl {
             return parseBattery(from: description)
         }
         // No battery (desktop Mac): report AC without a percentage.
-        return BatteryState(percentage: nil, source: .acPower)
+        return BatteryState(percentage: nil, source: .acPower, isCharged: false)
     }
 
     /// Pure half, split out so battery logic is testable without hardware.
@@ -108,7 +151,9 @@ enum PowerControl {
             percentage = Int((Double(current) / Double(max) * 100).rounded())
         }
 
-        return BatteryState(percentage: percentage, source: source)
+        let isCharged = (description[kIOPSIsChargedKey as String] as? Bool) ?? false
+
+        return BatteryState(percentage: percentage, source: source, isCharged: isCharged)
     }
 }
 

@@ -167,7 +167,7 @@ func sessionsToEnd(
                                              busy: observers.cpuBusy, now: now) {
                 ended.append(session.id)
             }
-        case .indefinite, .duration, .untilTime, .lease, .whileOnACPower:
+        case .indefinite, .duration, .untilTime, .lease, .whileOnACPower, .whileBatteryCharged:
             continue // not ours to evaluate
         }
     }

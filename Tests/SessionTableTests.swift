@@ -269,6 +269,7 @@ final class SessionKindEvaluationTests: XCTestCase {
         XCTAssertTrue(SessionKind.untilTime(t0).isDaemonEvaluable)
         XCTAssertTrue(SessionKind.lease(expires: t0).isDaemonEvaluable)
         XCTAssertTrue(SessionKind.whileOnACPower.isDaemonEvaluable)
+        XCTAssertTrue(SessionKind.whileBatteryCharged(minimumPercentage: 100).isDaemonEvaluable)
     }
 
     func testAgentEvaluatedKinds() {
@@ -300,7 +301,8 @@ final class SessionKindEvaluationTests: XCTestCase {
     /// writes down, here, which half of the world it belongs to.
     func testEveryKindHasAPinnedAnswer() {
         let allKinds: [SessionKind] = [
-            .indefinite, .duration(until: t0), .untilTime(t0), .lease(expires: t0), .whileOnACPower,
+            .indefinite, .duration(until: t0), .untilTime(t0), .lease(expires: t0),
+            .whileOnACPower, .whileBatteryCharged(minimumPercentage: 100),
             .whileAppRunning(bundleID: "com.apple.dt.Xcode"), .whileExternalDisplay,
             .whileCPUBusy(threshold: 0.5), .whileProcessRunning(processName: "claude"),
             .whileVolumeMounted(name: "Backup"), .whileOnSubnet(cidr: "192.168.1.0/24"),
@@ -313,7 +315,7 @@ final class SessionKindEvaluationTests: XCTestCase {
             switch kind {
             case .indefinite, .duration, .untilTime, .lease:
                 daemonCanEvaluateItAlone = true   // pure clock arithmetic
-            case .whileOnACPower:
+            case .whileOnACPower, .whileBatteryCharged:
                 daemonCanEvaluateItAlone = true   // the daemon reads IOKit power itself
             case .whileAppRunning, .whileExternalDisplay, .whileCPUBusy, .whileProcessRunning,
                  .whileVolumeMounted, .whileOnSubnet, .whileVPNActive, .whileUSBDevicePresent:
@@ -329,6 +331,6 @@ final class SessionKindEvaluationTests: XCTestCase {
             }
             XCTAssertEqual(kind.isDaemonEvaluable, daemonCanEvaluateItAlone, "\(kind)")
         }
-        XCTAssertEqual(allKinds.count, 14, "a case was added to SessionKind but not to allKinds")
+        XCTAssertEqual(allKinds.count, 15, "a case was added to SessionKind but not to allKinds")
     }
 }

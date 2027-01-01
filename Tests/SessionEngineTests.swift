@@ -965,3 +965,71 @@ final class PowerChangeTransactionTests: XCTestCase {
                        "the display assertion was still held after the call that dropped it")
     }
 }
+
+final class WhileBatteryChargedSessionEngineTests: XCTestCase {
+    private let t0 = Date(timeIntervalSince1970: 1_000_000)
+    private let alice = ClientID(rawValue: "cli-501")
+
+    private func make(_ minPct: Int) -> Session {
+        Session(id: UUID(), kind: .whileBatteryCharged(minimumPercentage: minPct),
+                owner: alice, ownerUID: 501, persistence: .detached, origin: .manual,
+                startedAt: t0, triggerID: nil, wakeMode: .clamshell, keepsDisksAwake: false)
+    }
+
+    func testAdmissionRequiresACPowerAndChargedThreshold() {
+        var engine = SessionEngine()
+        let full = BatteryState(percentage: 100, source: .acPower, isCharged: false)
+        let charging80 = BatteryState(percentage: 80, source: .acPower, isCharged: false)
+        let unplugged = BatteryState(percentage: 100, source: .battery, isCharged: false)
+        let unknown = BatteryState(percentage: nil, source: .unknown, isCharged: false)
+
+        XCTAssertEqual(
+            engine.startSession(make(100), now: t0, liveAgentConnections: 0,
+                                onACPower: false, batteryState: unplugged),
+            .conditionNotMet)
+        XCTAssertEqual(
+            engine.startSession(make(100), now: t0, liveAgentConnections: 0,
+                                onACPower: true, batteryState: charging80),
+            .conditionNotMet)
+        XCTAssertEqual(
+            engine.startSession(make(100), now: t0, liveAgentConnections: 0,
+                                onACPower: false, batteryState: unknown),
+            .conditionNotMet)
+        // Daemon-evaluable: admitted even with zero agents connected once charged.
+        XCTAssertEqual(
+            engine.startSession(make(80), now: t0, liveAgentConnections: 0,
+                                onACPower: true, batteryState: charging80),
+            .admitted)
+        XCTAssertEqual(
+            engine.startSession(make(100), now: t0, liveAgentConnections: 0,
+                                onACPower: true, batteryState: full),
+            .admitted)
+    }
+
+    func testBatteryStateObservedEndsOnlyOnConfidentAbsentAndSurvivesUndetermined() {
+        var engine = SessionEngine()
+        let s100 = make(100)
+        let s80 = make(80)
+        let full = BatteryState(percentage: 100, source: .acPower, isCharged: true)
+        _ = engine.startSession(s100, now: t0, liveAgentConnections: 0, onACPower: true, batteryState: full)
+        _ = engine.startSession(s80, now: t0, liveAgentConnections: 0, onACPower: true, batteryState: full)
+
+        // Failed IOKit read (.unknown) ends nothing.
+        let unknown = BatteryState(percentage: nil, source: .unknown, isCharged: false)
+        XCTAssertTrue(engine.apply(.batteryStateObserved(unknown), now: t0).isEmpty)
+
+        // Partial AC read missing percentage ends nothing.
+        let partial = BatteryState(percentage: nil, source: .acPower, isCharged: false)
+        XCTAssertTrue(engine.apply(.batteryStateObserved(partial), now: t0).isEmpty)
+
+        // Dropping to 90% on AC (not Is Charged) ends the 100% session but keeps the 80% session.
+        let at90 = BatteryState(percentage: 90, source: .acPower, isCharged: false)
+        XCTAssertEqual(engine.apply(.batteryStateObserved(at90), now: t0).map(\.id), [s100.id])
+        XCTAssertEqual(engine.sessions.map(\.id), [s80.id])
+
+        // Unplugging ends the 80% session too.
+        let unplugged = BatteryState(percentage: 90, source: .battery, isCharged: false)
+        XCTAssertEqual(engine.apply(.batteryStateObserved(unplugged), now: t0).map(\.id), [s80.id])
+        XCTAssertTrue(engine.sessions.isEmpty)
+    }
+}

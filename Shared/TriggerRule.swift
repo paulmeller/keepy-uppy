@@ -10,6 +10,12 @@ enum TriggerCondition: Codable, Equatable {
     case appLaunched(bundleID: String)
     case externalDisplayConnected
     case acPowerConnected
+    /// Plugged into AC power and charged to at least `minimumPercentage` (or
+    /// reported `Is Charged` by IOKit). Defaults to a starting-gun rule like
+    /// `.acPowerConnected` so brief charger sag (100% -> 99% under heavy load)
+    /// doesn't unexpectedly end the session unless the user explicitly chooses
+    /// `.whileConditionHolds` in the Add sheet.
+    case batteryCharged(minimumPercentage: Int)
     /// Matches a plain executable name (see `ProcessRunningObserving`), for
     /// CLI tools with no bundle ID — coding-assistant CLIs like `claude` or
     /// `codex` are the motivating case. The one condition that currently binds
@@ -131,7 +137,7 @@ enum TriggerCondition: Codable, Equatable {
 /// *not* used to build the rule the Add sheet saves: that comes from what the
 /// user actually typed.
 enum TriggerConditionKind: String, CaseIterable, Identifiable {
-    case appLaunched, externalDisplayConnected, acPowerConnected, processRunning
+    case appLaunched, externalDisplayConnected, acPowerConnected, batteryCharged, processRunning
     case appFrontmost, volumeMounted, onSubnet, vpnActive, usbDevicePresent
     case onSchedule
 
@@ -204,7 +210,8 @@ enum TriggerConditionKind: String, CaseIterable, Identifiable {
     ///   either in or out.
     var bindsSessionLifetime: Bool {
         switch self {
-        case .appLaunched, .externalDisplayConnected, .acPowerConnected, .appFrontmost: return false
+        case .appLaunched, .externalDisplayConnected, .acPowerConnected, .batteryCharged,
+             .appFrontmost: return false
         case .processRunning, .volumeMounted, .onSubnet, .vpnActive, .usbDevicePresent,
              .onSchedule: return true
         }
@@ -218,6 +225,8 @@ enum TriggerConditionKind: String, CaseIterable, Identifiable {
         case .appLaunched: return .appLaunched(bundleID: "com.apple.dt.Xcode")
         case .externalDisplayConnected: return .externalDisplayConnected
         case .acPowerConnected: return .acPowerConnected
+        case .batteryCharged:
+            return .batteryCharged(minimumPercentage: BatteryState.defaultChargedThreshold)
         case .processRunning: return .processRunning(processName: "claude")
         case .appFrontmost: return .appFrontmost(bundleID: "com.apple.dt.Xcode")
         case .volumeMounted: return .volumeMounted(name: "Backup")
@@ -238,6 +247,7 @@ extension TriggerCondition {
         case .appLaunched: return .appLaunched
         case .externalDisplayConnected: return .externalDisplayConnected
         case .acPowerConnected: return .acPowerConnected
+        case .batteryCharged: return .batteryCharged
         case .processRunning: return .processRunning
         case .appFrontmost: return .appFrontmost
         case .volumeMounted: return .volumeMounted
@@ -270,7 +280,8 @@ extension TriggerCondition {
     /// comparison has to check against.
     var boundSessionKind: SessionKind? {
         switch self {
-        case .appLaunched, .externalDisplayConnected, .acPowerConnected, .appFrontmost:
+        case .appLaunched, .externalDisplayConnected, .acPowerConnected, .batteryCharged,
+             .appFrontmost:
             return nil
         case .processRunning(let processName):
             return .whileProcessRunning(processName: processName)
@@ -329,6 +340,8 @@ extension TriggerCondition {
             return .whileExternalDisplay
         case .acPowerConnected:
             return .whileOnACPower
+        case .batteryCharged(let minimumPercentage):
+            return .whileBatteryCharged(minimumPercentage: minimumPercentage)
         case .appFrontmost:
             return nil
         case .processRunning(let processName):
@@ -934,6 +947,9 @@ func triggersToFire(
             return observers.display.hasExternalDisplay().isConfidentlyPresent
         case .acPowerConnected:
             return observers.acPower.isConfidentlyPresent
+        case .batteryCharged(let minimumPercentage):
+            return observers.battery.chargedReading(minimumPercentage: minimumPercentage)
+                .isConfidentlyPresent
         case .processRunning(let processName):
             return observers.processRunning.isRunning(processName: processName).isConfidentlyPresent
         case .appFrontmost(let bundleID):

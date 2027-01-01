@@ -240,6 +240,8 @@ final class SessionCompletionTests: XCTestCase {
                        "while-app-running:com.apple.dt.Xcode")
         XCTAssertEqual(SessionKind.whileExternalDisplay.wireDescription, "while-external-display")
         XCTAssertEqual(SessionKind.whileOnACPower.wireDescription, "while-on-ac-power")
+        XCTAssertEqual(SessionKind.whileBatteryCharged(minimumPercentage: 100).wireDescription,
+                       "while-battery-charged:100")
         XCTAssertEqual(SessionKind.whileCPUBusy(threshold: 0.25).wireDescription, "while-cpu-busy")
         XCTAssertEqual(SessionKind.whileProcessRunning(processName: "claude").wireDescription,
                        "while-process-running:claude")
@@ -256,6 +258,7 @@ final class SessionCompletionTests: XCTestCase {
         let all: [SessionKind] = [
             .indefinite, .duration(until: t0), .untilTime(t0), .lease(expires: t0),
             .whileAppRunning(bundleID: "a"), .whileExternalDisplay, .whileOnACPower,
+            .whileBatteryCharged(minimumPercentage: 100),
             .whileCPUBusy(threshold: 0.5), .whileProcessRunning(processName: "b"),
             .whileVolumeMounted(name: "c"), .whileOnSubnet(cidr: "192.168.1.0/24"),
         ]

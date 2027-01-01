@@ -112,7 +112,7 @@ let settingsIndex: [SettingsIndexEntry] = [
           keywords: ["notify", "banner", "alert", "announce", "when a session ends"]),
 
     .init(title: "Triggers", tab: .triggers,
-          keywords: ["rule", "automatic", "automation", "when", "condition"]),
+          keywords: ["rule", "automatic", "automation", "when", "condition", "battery", "charged", "fully charged"]),
     .init(title: "Schedule", tab: .triggers,
           keywords: ["time of day", "weekdays", "weekend", "recurring", "9 to 5", "office hours", "calendar"]),
     .init(title: "On session end", tab: .triggers,
@@ -128,7 +128,7 @@ let settingsIndex: [SettingsIndexEntry] = [
     .init(title: "Overheating", tab: .safety,
           keywords: ["hot", "heat", "thermal", "temperature", "throttle", "fan"]),
     .init(title: "Battery", tab: .safety,
-          keywords: ["power", "percent", "low battery", "cutoff", "charge"]),
+          keywords: ["power", "percent", "low battery", "cutoff", "charge", "charged", "fully charged", "resume", "auto-resume", "recharge", "optimized battery charging"]),
     .init(title: "Maximum length", tab: .safety,
           keywords: ["limit", "backstop", "too long", "forgot", "time limit", "session limit"]),
 

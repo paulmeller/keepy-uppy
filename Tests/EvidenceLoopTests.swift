@@ -91,6 +91,7 @@ final class EvidenceLoopTests: XCTestCase {
                                              vpn: FakeVPN(vpn),
                                              usbDevice: FakeUSBDevice(usbDevice),
                                              acPower: .undetermined,
+                                             battery: BatteryState(percentage: nil, source: .unknown, isCharged: false),
                                              cpuBusy: busy),
                       evidence: &evidence, now: now ?? t0)
     }

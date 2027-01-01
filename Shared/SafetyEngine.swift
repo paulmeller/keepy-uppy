@@ -97,6 +97,53 @@ struct SafetyConfig: Codable, Equatable {
     /// Percentage points above the cutoff the battery must recover before
     /// triggers are released again.
     var batteryHysteresis: Int
+    /// Whether sessions stopped by the low-battery guard should automatically
+    /// resume once this Mac is back on AC power and charged to at least
+    /// `batteryResumeThreshold` (or reported `Is Charged` by IOKit).
+    /// Off by default: Keepy Uppy never starts keeping a Mac awake unasked.
+    var resumeWhenBatteryCharged: Bool
+    /// Minimum charge percentage required on AC power before auto-resume
+    /// restores stopped sessions (`80...100`, default `100`). Lowering to `80`
+    /// accommodates macOS Optimized Battery Charging ("Charging on Hold").
+    var batteryResumeThreshold: Int
+
+    init(thermalSensitivity: ThermalSensitivity,
+         batteryCutoff: Int?,
+         maxSessionDuration: TimeInterval?,
+         lidClosedStricter: Bool,
+         gracePeriod: TimeInterval,
+         cooldown: TimeInterval,
+         batteryHysteresis: Int,
+         resumeWhenBatteryCharged: Bool = false,
+         batteryResumeThreshold: Int = BatteryState.defaultChargedThreshold) {
+        self.thermalSensitivity = thermalSensitivity
+        self.batteryCutoff = batteryCutoff
+        self.maxSessionDuration = maxSessionDuration
+        self.lidClosedStricter = lidClosedStricter
+        self.gracePeriod = gracePeriod
+        self.cooldown = cooldown
+        self.batteryHysteresis = batteryHysteresis
+        self.resumeWhenBatteryCharged = resumeWhenBatteryCharged
+        self.batteryResumeThreshold = batteryResumeThreshold
+    }
+
+    /// Hand-written so a `SafetyConfig` saved by an earlier build — before
+    /// `resumeWhenBatteryCharged` and `batteryResumeThreshold` existed — still
+    /// decodes cleanly instead of failing and discarding the user's saved
+    /// safety thresholds.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        thermalSensitivity = try container.decode(ThermalSensitivity.self, forKey: .thermalSensitivity)
+        batteryCutoff = try container.decodeIfPresent(Int.self, forKey: .batteryCutoff)
+        maxSessionDuration = try container.decodeIfPresent(TimeInterval.self, forKey: .maxSessionDuration)
+        lidClosedStricter = try container.decode(Bool.self, forKey: .lidClosedStricter)
+        gracePeriod = try container.decode(TimeInterval.self, forKey: .gracePeriod)
+        cooldown = try container.decode(TimeInterval.self, forKey: .cooldown)
+        batteryHysteresis = try container.decode(Int.self, forKey: .batteryHysteresis)
+        resumeWhenBatteryCharged = try container.decodeIfPresent(Bool.self, forKey: .resumeWhenBatteryCharged) ?? false
+        batteryResumeThreshold = try container.decodeIfPresent(Int.self, forKey: .batteryResumeThreshold)
+            ?? BatteryState.defaultChargedThreshold
+    }
 
     static let `default` = SafetyConfig(
         thermalSensitivity: .balanced,
@@ -105,7 +152,9 @@ struct SafetyConfig: Codable, Equatable {
         lidClosedStricter: true,
         gracePeriod: 60,
         cooldown: 300,
-        batteryHysteresis: 5
+        batteryHysteresis: 5,
+        resumeWhenBatteryCharged: false,
+        batteryResumeThreshold: BatteryState.defaultChargedThreshold
     )
 }
 
@@ -279,6 +328,118 @@ struct SafetyEngine {
             // resets the accrual.
             if !inputs.onBattery { return true }
             return batteryTimeAccrued < (config.maxSessionDuration ?? .infinity)
+        }
+    }
+}
+
+/// Pure state for restoring sessions ended by the low-battery safety guard once
+/// this Mac is plugged in and charged to the configured threshold.
+///
+/// Lives in `Shared/` (like `SafetyEngine` and `SafetyStopLog`) because
+/// `Helper/` is not reachable from the test target: every rule about what is
+/// captured, what cancels it, and which stopped sessions are still valid to
+/// restore is pure value-type logic pinned by `SafetyEngineTests`.
+struct LowBatteryResumeQueue: Equatable {
+    private(set) var pending: [Session] = []
+
+    var isEmpty: Bool { pending.isEmpty }
+
+    /// Records the sessions a `.lowBattery` safety stop just ended.
+    mutating func capture(_ stopped: [Session]) {
+        pending = stopped
+    }
+
+    /// Drops every pending session (e.g., `stopAll(all: true)`,
+    /// `prepareForRemoval()`, toggling auto-resume off, or a non-battery
+    /// safety stop).
+    mutating func clear() {
+        pending = []
+    }
+
+    /// Drops pending sessions belonging to a specific client identity
+    /// (e.g., `stopAll(all: false)`).
+    mutating func cancel(ownedBy owner: ClientID) {
+        pending.removeAll { $0.owner == owner }
+    }
+
+    /// Drops pending sessions belonging to a user account (e.g., when that
+    /// user manually starts or stops a session, taking over from auto-resume).
+    mutating func cancel(ownerUID: UInt32) {
+        pending.removeAll { $0.ownerUID == ownerUID }
+    }
+
+    /// Drops pending `.clientBound` sessions for a client that disconnected, so
+    /// auto-resume can never resurrect a session whose client is gone (spec §5).
+    mutating func clientDisconnected(_ owner: ClientID) {
+        pending.removeAll { $0.owner == owner && $0.persistence == .clientBound }
+    }
+
+    /// Drops pending agent-evaluated sessions for a user whose last agent
+    /// disconnected (spec §5: no session outlives its evidence).
+    mutating func agentDisappeared(userID: UInt32) {
+        pending.removeAll { !$0.kind.isDaemonEvaluable && $0.ownerUID == userID }
+    }
+
+    /// Returns the sessions eligible to restore right now, or `nil` if the
+    /// queue is not ready to fire yet (empty, not yet charged on AC, or a
+    /// safety warning/breach is active).
+    ///
+    /// Returning `[]` (non-nil empty) means conditions *are* ready to resume,
+    /// but every pending session has expired or gone stale — the caller should
+    /// clear the queue so nothing lingers.
+    ///
+    /// Deliberately non-mutating: `DaemonRuntime` clears the queue only after
+    /// `applyLocked()` confirms the machine entered the restored power plan, so
+    /// a failed apply can retry on the next 5s tick.
+    func eligibleToRestore(
+        battery: BatteryState,
+        threshold: Int,
+        safetyOutcome: SafetyOutcome,
+        activeSessions: [Session],
+        liveConnectionsByClient: [ClientID: Int],
+        liveAgentConnectionsByUser: [UInt32: Int],
+        now: Date
+    ) -> [Session]? {
+        guard !pending.isEmpty else { return nil }
+        guard safetyOutcome == .none else { return nil }
+        guard battery.chargedReading(minimumPercentage: threshold).isConfidentlyPresent else {
+            return nil
+        }
+
+        let liveIDs = Set(activeSessions.map(\.id))
+        let liveTriggerIDs = Set(activeSessions.compactMap(\.triggerID))
+
+        return pending.filter { session in
+            if liveIDs.contains(session.id) { return false }
+            if let triggerID = session.triggerID, liveTriggerIDs.contains(triggerID) {
+                return false
+            }
+            if let deadline = session.kind.deadline, deadline <= now {
+                return false
+            }
+            if session.persistence == .clientBound,
+               liveConnectionsByClient[session.owner, default: 0] <= 0 {
+                return false
+            }
+            if !session.kind.isDaemonEvaluable,
+               liveAgentConnectionsByUser[session.ownerUID, default: 0] <= 0 {
+                return false
+            }
+
+            switch session.kind {
+            case .whileOnACPower:
+                if !battery.source.acPowerReading.isConfidentlyPresent { return false }
+            case .whileBatteryCharged(let minPct):
+                if !battery.chargedReading(minimumPercentage: minPct).isConfidentlyPresent {
+                    return false
+                }
+            case .whileOnSchedule(let schedule):
+                if !schedule.includes(now) { return false }
+            default:
+                break
+            }
+
+            return true
         }
     }
 }

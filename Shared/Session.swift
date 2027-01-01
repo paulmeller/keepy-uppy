@@ -13,6 +13,11 @@ enum SessionKind: Equatable, Codable {
     case whileAppRunning(bundleID: String)
     case whileExternalDisplay
     case whileOnACPower
+    /// Plugged in and charged to at least `minimumPercentage` (or IOKit
+    /// reports `Is Charged`). Daemon-evaluable alongside `.whileOnACPower`,
+    /// because the daemon already reads `PowerControl.batteryState()` on
+    /// admission and on every 5s tick.
+    case whileBatteryCharged(minimumPercentage: Int)
     case whileCPUBusy(threshold: Double)
     /// The one `SessionKind` a trigger condition is deliberately bound to —
     /// see `TriggerRule.sessionKind(firing:now:)` for why this is an
@@ -85,6 +90,7 @@ enum SessionKind: Equatable, Codable {
         case whileAppRunning = "while-app-running"
         case whileExternalDisplay = "while-external-display"
         case whileOnACPower = "while-on-ac-power"
+        case whileBatteryCharged = "while-battery-charged"
         case whileCPUBusy = "while-cpu-busy"
         case whileProcessRunning = "while-process-running"
         case whileVolumeMounted = "while-volume-mounted"
@@ -124,6 +130,8 @@ enum SessionKind: Equatable, Codable {
             case .whileAppRunning: return .whileAppRunning(bundleID: "com.apple.dt.Xcode")
             case .whileExternalDisplay: return .whileExternalDisplay
             case .whileOnACPower: return .whileOnACPower
+            case .whileBatteryCharged:
+                return .whileBatteryCharged(minimumPercentage: BatteryState.defaultChargedThreshold)
             case .whileCPUBusy: return .whileCPUBusy(threshold: 0.3)
             case .whileProcessRunning: return .whileProcessRunning(processName: "claude")
             case .whileVolumeMounted: return .whileVolumeMounted(name: "Backup")
@@ -150,6 +158,7 @@ enum SessionKind: Equatable, Codable {
         case .whileAppRunning: return .whileAppRunning
         case .whileExternalDisplay: return .whileExternalDisplay
         case .whileOnACPower: return .whileOnACPower
+        case .whileBatteryCharged: return .whileBatteryCharged
         case .whileCPUBusy: return .whileCPUBusy
         case .whileProcessRunning: return .whileProcessRunning
         case .whileVolumeMounted: return .whileVolumeMounted
@@ -164,7 +173,8 @@ enum SessionKind: Equatable, Codable {
     /// and so cannot outlive it (spec §5).
     var isDaemonEvaluable: Bool {
         switch self {
-        case .indefinite, .duration, .untilTime, .lease, .whileOnACPower: return true
+        case .indefinite, .duration, .untilTime, .lease, .whileOnACPower, .whileBatteryCharged:
+            return true
         case .whileAppRunning, .whileExternalDisplay, .whileCPUBusy, .whileProcessRunning,
              .whileVolumeMounted, .whileOnSubnet, .whileVPNActive, .whileUSBDevicePresent,
              .whileOnSchedule: return false
@@ -217,6 +227,8 @@ enum SessionKind: Equatable, Codable {
         // render the same window two ways on two Macs.
         case .whileOnSchedule(let schedule):
             return "\(family.rawValue):\(schedule.dayMask)/\(schedule.startMinute)-\(schedule.endMinute)"
+        case .whileBatteryCharged(let minimumPercentage):
+            return "\(family.rawValue):\(minimumPercentage)"
         // `.whileVPNActive` is here rather than above because it has no
         // associated value to put after the colon: the condition is "any VPN",
         // so there is nothing that identifies *which* tunnel was watched.
@@ -235,8 +247,9 @@ enum SessionKind: Equatable, Codable {
         case .duration(let until), .untilTime(let until), .lease(let until):
             return until
         case .indefinite, .whileAppRunning, .whileExternalDisplay,
-             .whileOnACPower, .whileCPUBusy, .whileProcessRunning, .whileVolumeMounted,
-             .whileOnSubnet, .whileVPNActive, .whileUSBDevicePresent, .whileOnSchedule:
+             .whileOnACPower, .whileBatteryCharged, .whileCPUBusy, .whileProcessRunning,
+             .whileVolumeMounted, .whileOnSubnet, .whileVPNActive, .whileUSBDevicePresent,
+             .whileOnSchedule:
             return nil
         }
     }

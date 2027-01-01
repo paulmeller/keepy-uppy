@@ -18,6 +18,7 @@ keepy-uppy on --while-app com.apple.dt.Xcode # until Xcode quits
 keepy-uppy on --while-process claude         # until the process exits
 keepy-uppy on --while-display                # until the external screen is unplugged
 keepy-uppy on --while-ac-power               # until the charger comes out
+keepy-uppy on --while-battery-charged 100    # while on AC and at least 100% (or Is Charged); accepts 80-100
 keepy-uppy on --while-cpu-busy 30            # until the CPU drops under 30% for 2 min
 keepy-uppy on --while-volume Backup          # until that drive is ejected
 keepy-uppy on --while-subnet 192.168.1.0/24  # until you leave that network
@@ -33,7 +34,10 @@ keepy-uppy sessions
 
 Every `--while-…` session lasts exactly as long as the thing it names, and two
 things are checked before one starts rather than left to end it a tick later.
-`--while-ac-power` wants the charger actually in. Every other `--while-…` wants
+`--while-ac-power` wants the charger actually in. `--while-battery-charged`
+takes a whole percentage from 80 to 100 (use 80 if you have macOS Optimized
+Battery Charging enabled) and requires AC power plus either that percentage or
+IOKit reporting `Is Charged`. Every other `--while-…` wants
 the per-user agent running, since a daemon with no login session can't see a
 screen, a CPU, a volume, an address, a tunnel or a USB port.
 
@@ -155,10 +159,21 @@ recurring window you set — "weekdays, 09:00 to 18:00". Eject the drive, drop t
 tunnel or unplug the dongle and the session goes with it, the same way
 `--while-…` does from the command line.
 
-**Four start out as a starting gun:** an app launches, an app comes to the
-front, an external display connects, power is connected. The condition fires the
-session; the session then runs for the duration you picked on the rule, and
-unplugging the display doesn't end it.
+**Five start out as a starting gun:** an app launches, an app comes to the
+front, an external display connects, power is connected, or the battery is
+charged (on AC power, at least your chosen 80–100% threshold or reported fully
+charged by macOS). The condition fires the session; the session then runs for
+the duration you picked on the rule, and unplugging doesn't end it — unless you
+switch the rule to "While it lasts".
+
+Separately, **Settings → Safety & Guards → Battery** has an opt-in **"Resume
+automatically when charged"** toggle (also configurable from 80% to 100%). When
+enabled, if the low-battery guard stops your sessions, Keepy Uppy remembers them
+and restores whichever ones are still valid (skipping expired deadlines or
+inactive schedules) once plugged in and charged. Starting or stopping a session
+manually cancels the pending resume, and if the Mac went to sleep after the
+low-battery stop, Keepy Uppy checks as soon as the Mac wakes rather than
+forcing scheduled wakeups.
 
 Those are only where each rule *starts*. The Add sheet asks "Keep awake: while
 it lasts, or for a set time?", so a volume rule can run for four hours and — new

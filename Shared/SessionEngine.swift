@@ -10,6 +10,9 @@ enum SessionEvent {
     case agentDisappeared(userID: UInt32)
     /// The daemon observed that AC power is no longer present.
     case acPowerDisconnected
+    /// The daemon observed the latest battery state; ends any
+    /// `.whileBatteryCharged` session whose threshold is confidently not met.
+    case batteryStateObserved(BatteryState)
     case conditionEnded(id: UUID)
     case renewLease(id: UUID, until: Date)
     /// A live session's power request changed — **the whole request**, never
@@ -75,12 +78,17 @@ enum SessionAdmission: Equatable {
     static func evaluate(kind: SessionKind, origin: SessionOrigin,
                          ownerCount: Int, globalCount: Int, detachedGlobalCount: Int,
                          liveAgentConnections: Int, onACPower: Bool,
+                         batteryState: BatteryState = BatteryState(percentage: 100, source: .acPower, isCharged: true),
                          triggersSuppressed: Bool, persistence: SessionPersistence) -> SessionAdmission {
         if globalCount >= maxSessionsGlobal { return .globalLimitReached }
         if persistence == .detached && detachedGlobalCount >= maxDetachedSessionsGlobal { return .globalLimitReached }
         if ownerCount >= maxSessionsPerOwner { return .ownerLimitReached }
         if origin == .trigger && triggersSuppressed { return .triggerSuppressed }
         if kind == .whileOnACPower && !onACPower { return .conditionNotMet }
+        if case .whileBatteryCharged(let minPct) = kind,
+           !batteryState.chargedReading(minimumPercentage: minPct).isConfidentlyPresent {
+            return .conditionNotMet
+        }
         if !kind.isDaemonEvaluable && liveAgentConnections <= 0 { return .noAgentConnected }
         return .admitted
     }
@@ -170,6 +178,7 @@ struct SessionEngine {
     mutating func startSession(_ session: Session, now: Date,
                                liveAgentConnections: Int,
                                onACPower: Bool = true,
+                               batteryState: BatteryState = BatteryState(percentage: 100, source: .acPower, isCharged: true),
                                triggersSuppressed: Bool = false) -> SessionAdmission {
         let decision = SessionAdmission.evaluate(
             kind: session.kind,
@@ -179,6 +188,7 @@ struct SessionEngine {
             detachedGlobalCount: table.count(persistence: .detached),
             liveAgentConnections: liveAgentConnections,
             onACPower: onACPower,
+            batteryState: batteryState,
             triggersSuppressed: triggersSuppressed,
             persistence: session.persistence)
         guard decision == .admitted else { return decision }
@@ -268,6 +278,15 @@ struct SessionEngine {
 
         case .acPowerDisconnected:
             for session in table.sessions where session.kind == .whileOnACPower {
+                table.remove(id: session.id)
+                ended.append(session)
+            }
+
+        case .batteryStateObserved(let battery):
+            for session in table.sessions {
+                guard case .whileBatteryCharged(let minPct) = session.kind,
+                      battery.chargedReading(minimumPercentage: minPct).isConfidentlyAbsent
+                else { continue }
                 table.remove(id: session.id)
                 ended.append(session)
             }

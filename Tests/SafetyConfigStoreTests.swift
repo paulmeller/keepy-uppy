@@ -21,11 +21,43 @@ final class SafetyConfigStoreTests: XCTestCase {
         var config = SafetyConfig.default
         config.thermalSensitivity = .cautious
         config.batteryCutoff = 20
+        config.resumeWhenBatteryCharged = true
+        config.batteryResumeThreshold = 80
         SafetyConfigStore.save(config)
 
         let loaded = SafetyConfigStore.load()
         XCTAssertEqual(loaded.thermalSensitivity, .cautious)
         XCTAssertEqual(loaded.batteryCutoff, 20)
+        XCTAssertTrue(loaded.resumeWhenBatteryCharged)
+        XCTAssertEqual(loaded.batteryResumeThreshold, 80)
+    }
+
+    /// A `SafetyConfig` saved by a build predating auto-resume carries no
+    /// `resumeWhenBatteryCharged` or `batteryResumeThreshold` keys. Decoding it
+    /// must succeed and preserve the user's existing thresholds rather than
+    /// falling back to `.default`.
+    func testDecodesLegacySafetyConfigWithoutAutoResumeKeys() throws {
+        let legacyJSON = Data("""
+        {
+            "thermalSensitivity": "cautious",
+            "batteryCutoff": 25,
+            "maxSessionDuration": 14400,
+            "lidClosedStricter": false,
+            "gracePeriod": 90,
+            "cooldown": 180,
+            "batteryHysteresis": 8
+        }
+        """.utf8)
+        let decoded = try JSONDecoder().decode(SafetyConfig.self, from: legacyJSON)
+        XCTAssertEqual(decoded.thermalSensitivity, .cautious)
+        XCTAssertEqual(decoded.batteryCutoff, 25)
+        XCTAssertEqual(decoded.maxSessionDuration, 14400)
+        XCTAssertFalse(decoded.lidClosedStricter)
+        XCTAssertEqual(decoded.gracePeriod, 90)
+        XCTAssertEqual(decoded.cooldown, 180)
+        XCTAssertEqual(decoded.batteryHysteresis, 8)
+        XCTAssertFalse(decoded.resumeWhenBatteryCharged)
+        XCTAssertEqual(decoded.batteryResumeThreshold, BatteryState.defaultChargedThreshold)
     }
 
     // MARK: - Reading a named user's config (what the root daemon does)

@@ -36,6 +36,64 @@ final class PowerControlBatteryTests: XCTestCase {
         let state = PowerControl.parseBattery(from: [:])
         XCTAssertEqual(state.source, .unknown)
         XCTAssertNil(state.percentage)
+        XCTAssertFalse(state.isCharged)
+    }
+
+    func testParsesIsChargedFlag() {
+        let charged = PowerControl.parseBattery(from: [
+            "Power Source State": "AC Power",
+            "Current Capacity": 100,
+            "Max Capacity": 100,
+            "Is Charged": true,
+        ])
+        XCTAssertEqual(charged.source, .acPower)
+        XCTAssertEqual(charged.percentage, 100)
+        XCTAssertTrue(charged.isCharged)
+
+        let charging = PowerControl.parseBattery(from: [
+            "Power Source State": "AC Power",
+            "Current Capacity": 80,
+            "Max Capacity": 100,
+            "Is Charged": false,
+        ])
+        XCTAssertFalse(charging.isCharged)
+    }
+}
+
+final class BatteryChargedReadingTests: XCTestCase {
+    func testACPowerAtOrAboveThresholdIsPresent() {
+        let full = BatteryState(percentage: 100, source: .acPower, isCharged: false)
+        XCTAssertEqual(full.chargedReading(minimumPercentage: 100), .present)
+
+        let optimized = BatteryState(percentage: 80, source: .acPower, isCharged: false)
+        XCTAssertEqual(optimized.chargedReading(minimumPercentage: 80), .present)
+        XCTAssertEqual(optimized.chargedReading(minimumPercentage: 100), .absent)
+    }
+
+    func testACPowerWithIsChargedIsPresentEvenBelowThresholdOrWithoutPercentage() {
+        let rounded = BatteryState(percentage: 99, source: .acPower, isCharged: true)
+        XCTAssertEqual(rounded.chargedReading(minimumPercentage: 100), .present)
+
+        let noPercent = BatteryState(percentage: nil, source: .acPower, isCharged: true)
+        XCTAssertEqual(noPercent.chargedReading(minimumPercentage: 100), .present)
+    }
+
+    func testOnBatteryIsAlwaysAbsentEvenAtOneHundredPercent() {
+        let unplugged = BatteryState(percentage: 100, source: .battery, isCharged: true)
+        XCTAssertEqual(unplugged.chargedReading(minimumPercentage: 80), .absent)
+        XCTAssertEqual(unplugged.chargedReading(minimumPercentage: 100), .absent)
+    }
+
+    func testUnknownSourceAndDesktopMacWithoutBatteryAreUndetermined() {
+        let failed = BatteryState(percentage: nil, source: .unknown, isCharged: false)
+        XCTAssertEqual(failed.chargedReading(minimumPercentage: 100), .undetermined)
+        XCTAssertFalse(failed.chargedReading(minimumPercentage: 100).isConfidentlyPresent)
+        XCTAssertFalse(failed.chargedReading(minimumPercentage: 100).isConfidentlyAbsent)
+
+        let desktop = BatteryState(percentage: nil, source: .acPower, isCharged: false)
+        XCTAssertEqual(desktop.chargedReading(minimumPercentage: 100), .undetermined)
+        XCTAssertFalse(desktop.chargedReading(minimumPercentage: 100).isConfidentlyPresent)
+        XCTAssertFalse(desktop.chargedReading(minimumPercentage: 100).isConfidentlyAbsent)
     }
 }
 

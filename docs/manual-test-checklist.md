@@ -169,6 +169,9 @@ and it covers Ethernet on the same network as well.
 - [ ] Restarting the daemon while several sessions are running does not fire the completion action once per session as they all vanish at once
 - [ ] A webhook endpoint answering `307` to a different host does not deliver the POST to the redirect target (the agent logs "refused a 307 redirect")
 - [ ] A `.whileOnACPower` session survives a transient power-source read failure — it must end only on a real unplug, never on IOKit declining to answer
+- [ ] Settings → Triggers → "Battery is charged": adding a rule (e.g., at 80% or 100%) fires once plugged in and charged (or when macOS reports `Is Charged`), and does not fire on battery power even at 100%
+- [ ] `keepy-uppy on --while-battery-charged 100` (and `80`) refuses when on battery or below threshold, starts when plugged in and charged, and ends when unplugged
+- [ ] Settings → Safety & Guards → Battery → "Resume automatically when charged": after a real low-battery stop, plugging in and charging to the chosen threshold restores the stopped session(s) once awake, while manually starting or stopping a session before it finishes charging cancels the pending resume
 
 **Menu-bar app session control:**
 - [ ] Menu "Start… → Indefinitely" keeps the Mac awake with the lid closed; quitting the app ends that session (clientBound) and sleep resumes

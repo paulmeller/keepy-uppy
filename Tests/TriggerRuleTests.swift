@@ -125,6 +125,7 @@ final class TriggerRuleTests: XCTestCase {
                       vpn: FakeVPN = FakeVPN(),
                       usbDevice: FakeUSBDevice = FakeUSBDevice(),
                       acPower: ConditionReading = .absent,
+                      battery: BatteryState = BatteryState(percentage: 50, source: .battery, isCharged: false),
                       now: Date? = nil) -> [TriggerRule] {
         triggersToFire(rules, activeSessions: activeSessions,
                        // No trigger condition consults the CPU sample, so this
@@ -134,7 +135,8 @@ final class TriggerRuleTests: XCTestCase {
                                               processRunning: process, frontmostApp: frontmost,
                                               mountedVolume: volume, networkAddress: network,
                                               vpn: vpn, usbDevice: usbDevice,
-                                              acPower: acPower, cpuBusy: .undetermined),
+                                              acPower: acPower, battery: battery,
+                                              cpuBusy: .undetermined),
                        // Inside the sample window by default, so a caller that
                        // does not care about the clock still gets a
                        // `.onSchedule` rule that behaves like the others.
@@ -159,6 +161,33 @@ final class TriggerRuleTests: XCTestCase {
     func testACPowerConnectedFires() {
         let r = rule(.acPowerConnected)
         XCTAssertEqual(fire([r], acPower: .present).map(\.id), [r.id])
+    }
+
+    func testBatteryChargedFiresWhenOnACAndAtThresholdOrIsCharged() {
+        let full = rule(.batteryCharged(minimumPercentage: 100))
+        let eighty = rule(.batteryCharged(minimumPercentage: 80))
+
+        // On AC at 80%: fires the 80% rule, not the 100% rule.
+        let at80 = BatteryState(percentage: 80, source: .acPower, isCharged: false)
+        XCTAssertEqual(fire([full, eighty], battery: at80).map(\.id), [eighty.id])
+
+        // On AC at 100%: fires both.
+        let at100 = BatteryState(percentage: 100, source: .acPower, isCharged: false)
+        XCTAssertEqual(Set(fire([full, eighty], battery: at100).map(\.id)), Set([full.id, eighty.id]))
+
+        // On AC with IOKit Is Charged = true even at 99%: fires both.
+        let isCharged = BatteryState(percentage: 99, source: .acPower, isCharged: true)
+        XCTAssertEqual(Set(fire([full, eighty], battery: isCharged).map(\.id)), Set([full.id, eighty.id]))
+
+        // Unplugged at 100%: never fires.
+        let unplugged = BatteryState(percentage: 100, source: .battery, isCharged: false)
+        XCTAssertTrue(fire([full, eighty], battery: unplugged).isEmpty)
+
+        // Desktop Mac (no battery) or failed read: never fires.
+        let desktop = BatteryState(percentage: nil, source: .acPower, isCharged: false)
+        XCTAssertTrue(fire([full, eighty], battery: desktop).isEmpty)
+        let failed = BatteryState(percentage: nil, source: .unknown, isCharged: false)
+        XCTAssertTrue(fire([full, eighty], battery: failed).isEmpty)
     }
 
     func testProcessRunningFiresWhenRunning() {
@@ -541,6 +570,7 @@ final class TriggerRuleTests: XCTestCase {
                     vpn: FakeVPN(.present),
                     usbDevice: FakeUSBDevice(reading: .present),
                     acPower: .present,
+                    battery: BatteryState(percentage: 100, source: .acPower, isCharged: true),
                     // No trigger condition consults the CPU sample today;
                     // `.busy(fraction: 1)` is that reading's analogue of
                     // `.present` for the day one does.
@@ -558,6 +588,7 @@ final class TriggerRuleTests: XCTestCase {
                     vpn: FakeVPN(.undetermined),
                     usbDevice: FakeUSBDevice(reading: .undetermined),
                     acPower: .undetermined,
+                    battery: BatteryState(percentage: nil, source: .unknown, isCharged: false),
                     cpuBusy: .undetermined)
     }
 

@@ -26,6 +26,11 @@ func remainingTimeText(for session: Session, now: Date) -> String {
         return "While an external display is connected"
     case .whileOnACPower:
         return "While on AC power"
+    case .whileBatteryCharged(let minimumPercentage):
+        if minimumPercentage >= 100 {
+            return "While battery is fully charged"
+        }
+        return "While battery is at least \(minimumPercentage)% on AC power"
     case .whileCPUBusy(let threshold):
         // The threshold is named because it is now the user's to pick
         // (`keepy-uppy on --while-cpu-busy 30`). "While the CPU is busy" was
@@ -128,6 +133,7 @@ func triggerConditionKindLabel(_ kind: TriggerConditionKind) -> String {
     case .appLaunched: return "An app launches"
     case .externalDisplayConnected: return "An external display connects"
     case .acPowerConnected: return "Power is connected"
+    case .batteryCharged: return "Battery is charged"
     case .processRunning: return "A process is running"
     case .appFrontmost: return "An app comes to the front"
     case .volumeMounted: return "A volume is mounted"
@@ -190,6 +196,8 @@ let subnetCoversWiFiNote = "This is how you name a Wi-Fi network here. Networks 
 
 let vpnDetectionLimitationNote = "Detects VPNs macOS knows about — anything you set up in System Settings, and apps like Tailscale, Cloudflare WARP or your work VPN client. A tunnel started from the command line (wg-quick, openvpn, Tunnelblick) isn't visible to macOS as a VPN and won't be detected."
 
+let batteryChargedTriggerNote = "Matches when this Mac is plugged in and either macOS reports the battery is fully charged or charge reaches the chosen percentage. If you use Optimized Battery Charging (which pauses at 80%), set this to 80%. A Mac that is asleep checks as soon as it wakes."
+
 /// **A trigger starts a session; it does not bind that session's lifetime to
 /// the condition** — unless `TriggerCondition.boundSessionKind` says it does.
 /// `EvidenceLoopRunner` starts `rule.defaultKind`'s kind — `.indefinite`,
@@ -242,6 +250,11 @@ func triggerStartEventTitle(_ condition: TriggerCondition) -> String {
     case .appLaunched(let bundleID): return "When \(appDisplayName(bundleID: bundleID)) launches"
     case .externalDisplayConnected: return "When an external display connects"
     case .acPowerConnected: return "When power is connected"
+    case .batteryCharged(let minimumPercentage):
+        if minimumPercentage >= 100 {
+            return "When battery is fully charged"
+        }
+        return "When battery reaches \(minimumPercentage)% on AC power"
     case .processRunning(let processName): return "When \(processName) starts running"
     case .appFrontmost(let bundleID): return "When \(appDisplayName(bundleID: bundleID)) comes to the front"
     case .volumeMounted(let name): return "When \(name) is mounted"
@@ -268,6 +281,11 @@ func triggerWhileTitle(_ condition: TriggerCondition) -> String? {
     case .appLaunched(let bundleID): return "While \(appDisplayName(bundleID: bundleID)) is running"
     case .externalDisplayConnected: return "While an external display is connected"
     case .acPowerConnected: return "While power is connected"
+    case .batteryCharged(let minimumPercentage):
+        if minimumPercentage >= 100 {
+            return "While battery is fully charged"
+        }
+        return "While battery is at least \(minimumPercentage)% on AC power"
     case .appFrontmost: return nil
     case .processRunning(let processName): return "While \(processName) is running"
     case .volumeMounted(let name): return "While \(name) is mounted"
@@ -319,6 +337,11 @@ func triggerBoundEffectSubtitle(_ condition: TriggerCondition) -> String? {
         return "Keeps this Mac awake until the display is disconnected"
     case .acPowerConnected:
         return "Keeps this Mac awake until power is disconnected"
+    case .batteryCharged(let minimumPercentage):
+        if minimumPercentage >= 100 {
+            return "Keeps this Mac awake until power is disconnected or battery is no longer full"
+        }
+        return "Keeps this Mac awake until power is disconnected or battery drops below \(minimumPercentage)%"
     case .processRunning(let processName):
         return "Keeps this Mac awake until \(processName) exits"
     case .volumeMounted(let name):
@@ -363,6 +386,11 @@ func triggerBindingFootnote(_ condition: TriggerCondition) -> String? {
         return "Ends automatically when the display is disconnected — no duration to pick."
     case .acPowerConnected:
         return "Ends automatically when power is disconnected — no duration to pick."
+    case .batteryCharged(let minimumPercentage):
+        if minimumPercentage >= 100 {
+            return "Ends automatically when power is disconnected or the battery drops below full — no duration to pick."
+        }
+        return "Ends automatically when power is disconnected or the battery drops below \(minimumPercentage)% — no duration to pick."
     case .processRunning(let processName):
         let subject = processName.isEmpty ? "the process" : processName
         return "Ends automatically when \(subject) exits — no duration to pick."
@@ -537,6 +565,16 @@ func batteryGuardFootnote(_ config: SafetyConfig) -> String {
         return "On battery, sessions stop at \(open)% so this Mac doesn't run flat while you're away."
     }
     return "On battery, sessions stop at \(open)% — or \(closed)% with the lid closed, where this Mac can't cool itself as well."
+}
+
+/// Explains low-battery auto-resume beneath the Battery guard section when
+/// switched on, or `nil` when off (or when the battery guard itself is off).
+func batteryAutoResumeFootnote(_ config: SafetyConfig) -> String? {
+    guard config.batteryCutoff != nil, config.resumeWhenBatteryCharged else { return nil }
+    let target = config.batteryResumeThreshold >= 100
+        ? "fully charged"
+        : "at least \(config.batteryResumeThreshold)% (or reported fully charged)"
+    return "After a low-battery stop, Keepy Uppy restores the sessions it ended once this Mac is plugged in and \(target), skipping any whose deadline or schedule has passed. Manually starting or stopping a session cancels the resume. If this Mac went to sleep, it checks when it wakes — Keepy Uppy never forces a sleeping Mac awake."
 }
 
 /// Says "on battery" because the number alone reads as wall clock, which is
