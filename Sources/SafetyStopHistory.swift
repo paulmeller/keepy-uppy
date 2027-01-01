@@ -150,7 +150,9 @@ func safetyStopSummary(_ record: SafetyStopRecord, now: Date) -> String {
 /// log and reads nothing back. Keeping this in `Sources/` means the app is the
 /// only process that can see it, which is what "per-user" should mean.
 enum SafetyStopHistoryStore {
-    private static let key = "safetyStopHistory"
+    /// Read by `@AppStorage` in the views that show guard stops, so they stay
+    /// live as new stops are recorded.
+    static let key = "safetyStopHistory"
 
     /// The storage key, for the test that writes deliberate rubbish to it. A
     /// test that hardcoded the string would still pass after the key was
@@ -162,11 +164,15 @@ enum SafetyStopHistoryStore {
     /// Empty — never a crash and never a fabricated entry — when there is
     /// nothing readable there. An explanation is a convenience; failing to load
     /// one must cost the user the explanation and nothing else.
-    static func load() -> SafetyStopHistory {
-        guard let data = defaults.data(forKey: key),
+    static func decode(_ data: Data?) -> SafetyStopHistory {
+        guard let data,
               let history = try? JSONDecoder().decode(SafetyStopHistory.self, from: data)
         else { return SafetyStopHistory() }
         return history
+    }
+
+    static func load() -> SafetyStopHistory {
+        decode(defaults.data(forKey: key))
     }
 
     static func save(_ history: SafetyStopHistory) {

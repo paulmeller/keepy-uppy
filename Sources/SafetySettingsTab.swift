@@ -2,7 +2,8 @@ import SwiftUI
 
 struct SafetySettingsTab: View {
     @State private var config = SafetyConfigStore.load()
-    @State private var history = SafetyStopHistoryStore.load()
+    @AppStorage(SafetyStopHistoryStore.key, store: PreferencesSuite.defaults)
+    private var safetyStopData: Data?
     @AppStorage(SessionHistoryStore.key, store: PreferencesSuite.defaults)
     private var sessionHistory: Data?
     @State private var showsEverySession = false
@@ -187,6 +188,7 @@ struct SafetySettingsTab: View {
             // three thermal stops in a week is a different conversation from
             // one.
             Section {
+                let history = SafetyStopHistoryStore.decode(safetyStopData)
                 if history.entries.isEmpty {
                     Text("No guard has stopped one of your sessions.")
                         .foregroundStyle(.secondary)

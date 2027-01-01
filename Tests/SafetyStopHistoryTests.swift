@@ -188,3 +188,87 @@ final class SafetyStopHistoryStoreTests: XCTestCase {
         XCTAssertNil(SafetyStopHistoryStore.load().mostRecent)
     }
 }
+
+final class MenuIdleNoticeTests: XCTestCase {
+    private let me: UInt32 = 501
+    private let now = Date(timeIntervalSince1970: 1_000_000)
+
+    private func stop(_ reason: SafetyReason, age: TimeInterval) -> SafetyStopRecord {
+        SafetyStopRecord(sessionID: UUID(), ownerUID: me, reason: reason,
+                         endedAt: now.addingTimeInterval(-age))
+    }
+
+    private func historyEntry(duration: TimeInterval = 600,
+                              endedAge: TimeInterval = 300,
+                              cause: SessionEndCause = .manual) -> SessionHistoryEntry {
+        let ended = now.addingTimeInterval(-endedAge)
+        return SessionHistoryEntry(id: UUID(), sessionID: UUID(),
+                                   kindDescription: "For 1h", origin: .manual,
+                                   startedAt: ended.addingTimeInterval(-duration),
+                                   endedAt: ended, endCause: cause,
+                                   startBatteryPercentage: 90, endBatteryPercentage: 80,
+                                   peakThermal: .nominal)
+    }
+
+    func testHiddenWheneverASessionIsLive() {
+        var stops = SafetyStopHistory()
+        stops.record([stop(.lowBattery, age: 60)], ownerUID: me)
+        var log = SessionHistoryLog()
+        log.record([historyEntry()])
+
+        XCTAssertNil(menuIdleNotice(safetyStops: stops, sessionHistory: log,
+                                    sessionsAreLive: true, now: now))
+    }
+
+    func testShowsRecentSafetyStopWhileIdleWithoutStackingReceipt() {
+        var stops = SafetyStopHistory()
+        let record = stop(.lowBattery, age: 600)
+        stops.record([record], ownerUID: me)
+        var log = SessionHistoryLog()
+        log.record([historyEntry(endedAge: 600, cause: .safetyStop(.lowBattery))])
+
+        let notice = menuIdleNotice(safetyStops: stops, sessionHistory: log,
+                                    sessionsAreLive: false, now: now)
+
+        XCTAssertEqual(notice, safetyStopSummary(record, now: now))
+    }
+
+    func testOldSafetyStopAutoExpiresAfterTwentyFourHours() {
+        var stops = SafetyStopHistory()
+        stops.record([stop(.maxDuration, age: 24 * 3600 + 1)], ownerUID: me)
+
+        XCTAssertNil(menuIdleNotice(safetyStops: stops, sessionHistory: SessionHistoryLog(),
+                                    sessionsAreLive: false, now: now))
+    }
+
+    func testNewerCleanSessionSupersedesOlderSafetyStop() {
+        var stops = SafetyStopHistory()
+        stops.record([stop(.thermal, age: 3600)], ownerUID: me)
+        var log = SessionHistoryLog()
+        let newer = historyEntry(duration: 600, endedAge: 120, cause: .manual)
+        log.record([newer])
+
+        let notice = menuIdleNotice(safetyStops: stops, sessionHistory: log,
+                                    sessionsAreLive: false, now: now)
+
+        XCTAssertEqual(notice, sessionReceiptText(newer, endedText: sessionEndTimeText(newer.endedAt, now: now)))
+    }
+
+    func testNewerShortCleanSessionStillSupersedesOlderSafetyStop() {
+        var stops = SafetyStopHistory()
+        stops.record([stop(.thermal, age: 3600)], ownerUID: me)
+        var log = SessionHistoryLog()
+        log.record([historyEntry(duration: 60, endedAge: 120, cause: .manual)])
+
+        XCTAssertNil(menuIdleNotice(safetyStops: stops, sessionHistory: log,
+                                    sessionsAreLive: false, now: now))
+    }
+
+    func testReceiptAutoExpiresAfterTwentyFourHours() {
+        var log = SessionHistoryLog()
+        log.record([historyEntry(duration: 600, endedAge: 24 * 3600 + 1, cause: .manual)])
+
+        XCTAssertNil(menuIdleNotice(safetyStops: SafetyStopHistory(), sessionHistory: log,
+                                    sessionsAreLive: false, now: now))
+    }
+}

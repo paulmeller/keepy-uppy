@@ -1477,6 +1477,54 @@ private func safetyCooldownName(_ reason: SafetyReason) -> String {
     }
 }
 
+/// One passive status line about what just ended, shown only while idle and
+/// auto-expiring on its own — never a clickable button the user has to click
+/// to clear.
+///
+/// Priority:
+/// 1. Hidden whenever any session is live: the user has moved on.
+/// 2. A recent safety stop (within `maxAge`, not already acknowledged, and not
+///    superseded by a newer session ending cleanly afterwards).
+/// 3. Otherwise, the last-session receipt if it ran long enough and ended
+///    within `maxAge`.
+///
+/// Both records remain in full in Settings regardless of whether this line is
+/// still showing.
+func menuIdleNotice(
+    safetyStops: SafetyStopHistory,
+    sessionHistory: SessionHistoryLog,
+    sessionsAreLive: Bool,
+    now: Date,
+    maxAge: TimeInterval = 24 * 3600
+) -> String? {
+    guard !sessionsAreLive else { return nil }
+
+    let latestSession = sessionHistory.entries.last
+    if let stop = safetyStops.unacknowledged,
+       now.timeIntervalSince(stop.endedAt) <= maxAge {
+        let superseded: Bool
+        if let latest = latestSession, latest.endedAt > stop.endedAt {
+            if case .safetyStop = latest.endCause {
+                superseded = false
+            } else {
+                superseded = true
+            }
+        } else {
+            superseded = false
+        }
+        if !superseded {
+            return safetyStopSummary(stop, now: now)
+        }
+    }
+
+    if let last = sessionHistory.receipt,
+       now.timeIntervalSince(last.endedAt) <= maxAge {
+        return sessionReceiptText(last, endedText: sessionEndTimeText(last.endedAt, now: now))
+    }
+
+    return nil
+}
+
 // MARK: - The stored default session kind
 
 /// The preference the General pane writes, the menu reads and the hot key reads

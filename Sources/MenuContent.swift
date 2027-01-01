@@ -22,12 +22,8 @@ struct MenuContent: View {
     /// `SessionNotificationTracker` stays the only thing that decides anything.
     let notifier: SessionNotifier
     @ObservedObject var updater: UpdateService
-    /// This user's own record of guard stops, read once when the menu opens.
-    ///
-    /// `@State` rather than `@AppStorage`: the value is a struct behind a JSON
-    /// blob, not a plist scalar, and the menu needs to write a *derived* change
-    /// (acknowledged) rather than a value the user typed.
-    @State private var safetyStops = SafetyStopHistoryStore.load()
+    @AppStorage(SafetyStopHistoryStore.key, store: PreferencesSuite.defaults)
+    private var safetyStopData: Data?
     @AppStorage(SessionHistoryStore.key, store: PreferencesSuite.defaults)
     private var sessionHistory: Data?
     @AppStorage(DefaultSessionKindPreference.key, store: PreferencesSuite.defaults)
@@ -227,38 +223,19 @@ struct MenuContent: View {
                 Text(note)
             }
 
-            // The status region's fourth line, and the only one that speaks
-            // about the *past*: the guard stop the user has not been told
-            // about yet.
-            //
-            // It exists because the reason used to have exactly one delivery
-            // surface — a notification: transient, off by default, and on some
-            // Macs never delivered. Miss it and the machine's behaviour became
-            // indistinguishable from random, which is precisely how it was
-            // reported. This is the pull-based half: it waits in the menu until
-            // it is read, rather than expecting the user to have been looking.
-            //
-            // Clicking dismisses rather than navigating. The sentence is the
-            // whole message, Settings keeps the longer record, and a menu item
-            // that silently opened a window would be a surprise for a line that
-            // reads like a status.
-            if let stop = safetyStops.unacknowledged {
-                Button(safetyStopSummary(stop, now: now)) {
-                    var updated = SafetyStopHistoryStore.load()
-                    updated.acknowledge()
-                    SafetyStopHistoryStore.save(updated)
-                    safetyStops = updated
-                }
-            }
-
             if let telemetry = daemon.telemetry { telemetryRows(telemetry, now: now) }
 
-            // Only while idle: with something running, that is the news. A click
-            // dismisses it, like the guard line above. Settings keeps the record.
-            if daemon.sessions.isEmpty, let last = SessionHistoryStore.decode(sessionHistory).receipt {
-                Button(sessionReceiptText(last, endedText: sessionEndTimeText(last.endedAt, now: now))) {
-                    SessionHistoryStore.update { $0.dismissReceipt() }
-                }
+            // Passive status line about what recently ended (guard stop or
+            // last-session receipt). Shown only while idle and auto-clears once
+            // a new session starts or after 24 hours — never a clickable button
+            // that has to be clicked to clear. Settings keeps the full record.
+            if let notice = menuIdleNotice(
+                safetyStops: SafetyStopHistoryStore.decode(safetyStopData),
+                sessionHistory: SessionHistoryStore.decode(sessionHistory),
+                sessionsAreLive: !daemon.sessions.isEmpty,
+                now: now
+            ) {
+                Text(notice)
             }
         }
 
@@ -385,51 +362,6 @@ struct MenuContent: View {
         } else {
             startRows(headed: false)
         }
-    }
-
-    /// The four start rows, with or without the header that carries their verb.
-    @ViewBuilder
-    private func startRows(headed: Bool) -> some View {
-        if headed {
-            Section(menuStartSectionTitle) { startButtons(showingVerb: false) }
-        } else {
-            startButtons(showingVerb: true)
-        }
-    }
-
-    @ViewBuilder
-    private func startButtons(showingVerb: Bool) -> some View {
-        Group {
-            Button(showingVerb
-                   ? menuStartLabel(defaultKind, wakeMode: defaultWakeMode,
-                                    keepsDisksAwake: defaultKeepDisksAwake)
-                   : menuStartRowLabel(defaultKind, wakeMode: defaultWakeMode,
-                                       keepsDisksAwake: defaultKeepDisksAwake)) {
-                let start = defaultStart
-                Task {
-                    await daemon.startSession(kind: start.sessionKind(now: Date()),
-                                              power: start.power)
-                }
-            }
-            .accessibilityLabel(menuStartLabel(defaultKind, wakeMode: defaultWakeMode,
-                                               keepsDisksAwake: defaultKeepDisksAwake))
-
-            ForEach(DefaultSessionKind.allCases.filter { $0 != defaultKind }) { kind in
-                Button(showingVerb
-                       ? menuStartLabel(kind, wakeMode: defaultWakeMode,
-                                        keepsDisksAwake: defaultKeepDisksAwake)
-                       : menuStartRowLabel(kind, wakeMode: defaultWakeMode,
-                                           keepsDisksAwake: defaultKeepDisksAwake)) {
-                    let power = defaultStart.power
-                    Task {
-                        await daemon.startSession(kind: kind.sessionKind(now: Date()),
-                                                  power: power)
-                    }
-                }
-                .accessibilityLabel(menuStartLabel(kind, wakeMode: defaultWakeMode,
-                                                   keepsDisksAwake: defaultKeepDisksAwake))
-            }
-        }
 
         Divider()
 
@@ -457,6 +389,49 @@ struct MenuContent: View {
 
         Button("Quit Keepy Uppy") {
             NSApplication.shared.terminate(nil)
+        }
+    }
+
+    /// The four start rows, with or without the header that carries their verb.
+    @ViewBuilder
+    private func startRows(headed: Bool) -> some View {
+        if headed {
+            Section(menuStartSectionTitle) { startButtons(showingVerb: false) }
+        } else {
+            startButtons(showingVerb: true)
+        }
+    }
+
+    @ViewBuilder
+    private func startButtons(showingVerb: Bool) -> some View {
+        Button(showingVerb
+               ? menuStartLabel(defaultKind, wakeMode: defaultWakeMode,
+                                keepsDisksAwake: defaultKeepDisksAwake)
+               : menuStartRowLabel(defaultKind, wakeMode: defaultWakeMode,
+                                   keepsDisksAwake: defaultKeepDisksAwake)) {
+            let start = defaultStart
+            Task {
+                await daemon.startSession(kind: start.sessionKind(now: Date()),
+                                          power: start.power)
+            }
+        }
+        .accessibilityLabel(menuStartLabel(defaultKind, wakeMode: defaultWakeMode,
+                                           keepsDisksAwake: defaultKeepDisksAwake))
+
+        ForEach(DefaultSessionKind.allCases.filter { $0 != defaultKind }) { kind in
+            Button(showingVerb
+                   ? menuStartLabel(kind, wakeMode: defaultWakeMode,
+                                    keepsDisksAwake: defaultKeepDisksAwake)
+                   : menuStartRowLabel(kind, wakeMode: defaultWakeMode,
+                                       keepsDisksAwake: defaultKeepDisksAwake)) {
+                let power = defaultStart.power
+                Task {
+                    await daemon.startSession(kind: kind.sessionKind(now: Date()),
+                                              power: power)
+                }
+            }
+            .accessibilityLabel(menuStartLabel(kind, wakeMode: defaultWakeMode,
+                                               keepsDisksAwake: defaultKeepDisksAwake))
         }
     }
 }
