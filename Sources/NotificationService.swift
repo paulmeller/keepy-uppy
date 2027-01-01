@@ -77,8 +77,9 @@ protocol NotificationPosting {
     func authorizationState() async -> NotificationAuthorization
 
     /// **The one call in this project that can raise a system dialog, and it is
-    /// made from exactly one place**: a Settings toggle being switched on
-    /// (`GeneralSettingsTab`). Not at launch, not on a timer, not here. A user
+    /// made only when a user switches a notification on**: a toggle in Settings
+    /// (`GeneralSettingsTab`, `SafetySettingsTab`) or the box in the guided setup
+    /// (`OnboardingWindow.swift`). Not at launch, not on a timer, not here. A user
     /// who never turns a notification on is never asked for anything, which is
     /// what keeps the README's claim about permissions true.
     ///

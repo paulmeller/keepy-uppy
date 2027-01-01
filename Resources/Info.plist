@@ -30,5 +30,11 @@
     <string>SKu0g7oJo7eyIXQ+XfsaaCf7CMo06Xqd1FeUb/HLOA8=</string>
     <key>SUEnableAutomaticChecks</key>
     <true/>
+    <!-- The feed itself has to be signed, not only the download it points at.
+         With this key and not the next one, Sparkle refuses to start at all. -->
+    <key>SURequireSignedFeed</key>
+    <true/>
+    <key>SUVerifyUpdateBeforeExtraction</key>
+    <true/>
 </dict>
 </plist>

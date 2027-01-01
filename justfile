@@ -188,6 +188,15 @@ notarize: bump export
 #
 # Uses the `keepy-uppy` EdDSA key stored in your macOS Keychain (or pass
 # `KEEPY_UPPY_SPARKLE_KEY_FILE=/path/to/key` for CI / headless signing).
+#
+# The feed is signed as well as the DMG, because the app sets SURequireSignedFeed
+# and refuses one that isn't. Nothing may touch appcast.xml after that: any edit
+# breaks the signature. Both signatures are then checked, so a bad one fails here
+# rather than on every installed copy.
+#
+# The release notes are a link inside the signed feed rather than a
+# `releaseNotesLink`. Sparkle would download that page and insist on a signature
+# for it too, and a GitHub page cannot have one.
 appcast tag:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -206,10 +215,12 @@ appcast tag:
     notes_url="https://github.com/paulmeller/keepy-uppy/releases/tag/{{tag}}"
 
     if [ -n "${KEEPY_UPPY_SPARKLE_KEY_FILE:-}" ]; then
-        sig_attrs="$("$sign_update" --ed-key-file "$KEEPY_UPPY_SPARKLE_KEY_FILE" "$dmg")"
+        key=(--ed-key-file "$KEEPY_UPPY_SPARKLE_KEY_FILE")
     else
-        sig_attrs="$("$sign_update" --account keepy-uppy "$dmg")"
+        key=(--account keepy-uppy)
     fi
+    dmg_signature="$("$sign_update" "${key[@]}" -p "$dmg")"
+    dmg_length="$(stat -f %z "$dmg")"
 
     out="{{derived_data}}/appcast.xml"
     cat > "$out" <<EOF
@@ -226,13 +237,18 @@ appcast tag:
           <sparkle:version>${build_number}</sparkle:version>
           <sparkle:shortVersionString>${short_version}</sparkle:shortVersionString>
           <sparkle:minimumSystemVersion>${min_os}</sparkle:minimumSystemVersion>
-          <sparkle:releaseNotesLink>${notes_url}</sparkle:releaseNotesLink>
-          <enclosure url="${url}" ${sig_attrs} type="application/octet-stream" />
+          <description><![CDATA[<p><a href="${notes_url}">What's new in Keepy Uppy ${short_version}</a></p>]]></description>
+          <sparkle:fullReleaseNotesLink>${notes_url}</sparkle:fullReleaseNotesLink>
+          <enclosure url="${url}" sparkle:edSignature="${dmg_signature}" length="${dmg_length}" type="application/octet-stream" />
         </item>
       </channel>
     </rss>
     EOF
-    echo "wrote $out for ${short_version} (${build_number})"
+    "$sign_update" "${key[@]}" "$out"
+
+    "$sign_update" "${key[@]}" --verify "$dmg" "$dmg_signature"
+    "$sign_update" "${key[@]}" --verify "$out"
+    echo "wrote and verified $out for ${short_version} (${build_number})"
     echo "upload both $dmg (as Keepy.Uppy.dmg) and $out to release {{tag}}"
 
 # Point the Homebrew cask at a release that is already published:

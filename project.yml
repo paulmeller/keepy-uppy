@@ -4,7 +4,9 @@ options:
 packages:
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
-    from: 2.7.0
+    # 2.9.0 is the first that understands SURequireSignedFeed. An older one would
+    # ignore the key and accept an unsigned feed.
+    from: 2.9.0
 targets:
   Keepy Uppy:
     type: application

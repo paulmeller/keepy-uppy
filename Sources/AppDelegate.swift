@@ -40,6 +40,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// touch the network or show update sheets.
     let updater = UpdateService()
 
+    private let onboardingWindow = OnboardingWindowController()
+
     private var subscriptions: Set<AnyCancellable> = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -87,6 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         daemon.start()
         startHotKeys()
+        onboardingWindow.showIfNeeded()
     }
 
     /// What was applied last, so an unrelated preference write does not churn

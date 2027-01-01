@@ -520,8 +520,9 @@ struct GeneralSettingsTab: View {
             }
     }
 
-    /// **The only place in this project that asks for the notification grant,
-    /// and it is reached only by a user switching a toggle on.** Not at launch,
+    /// **The only place outside the guided setup that asks for the notification
+    /// grant, and it is reached only by a user switching a toggle on.** (The
+    /// setup asks on the same terms, for the box ticked there.) Not at launch,
     /// not on a timer, not from the notifier. Spec §4: ask lazily, at first
     /// use. A user who never turns one of these on is never asked anything,
     /// which is what keeps the README's claim about permissions true.
@@ -564,7 +565,7 @@ struct GeneralSettingsTab: View {
 /// A status line reads faster with a shape and a colour than with a bare
 /// word, and colour alone would be unreadable for anyone who can't
 /// distinguish it — so each state pairs a distinct SF Symbol with its tint.
-private struct ServiceStatusBadge: View {
+struct ServiceStatusBadge: View {
     let state: OnboardingService.State
 
     var body: some View {

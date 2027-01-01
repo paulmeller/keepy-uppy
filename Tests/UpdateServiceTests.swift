@@ -13,6 +13,14 @@ final class UpdateServiceTests: XCTestCase {
         XCTAssertEqual(decoded?.count, 32, "Ed25519 public key must decode to 32 bytes")
     }
 
+    /// Both, because Sparkle will not start with the first and not the second, so
+    /// dropping either one ends updates for everybody.
+    func testTheFeedItselfHasToBeSigned() {
+        let info = Bundle.main.infoDictionary ?? [:]
+        XCTAssertEqual(info["SURequireSignedFeed"] as? Bool, true)
+        XCTAssertEqual(info["SUVerifyUpdateBeforeExtraction"] as? Bool, true)
+    }
+
     func testUpdatesFootnoteDisclosesGitHubAndThatTheDaemonReloadsItself() {
         let note = UpdateFeed.updatesFootnote.lowercased()
         XCTAssertTrue(note.contains("github"), note)
