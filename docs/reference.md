@@ -208,8 +208,9 @@ the menu bar are the menu bar's, exactly as with `off --session`. The menu has a
 row of its own for this, on any of its sessions that gave up the closed lid.
 
 If the background service on this Mac is older than this build, `mode` says so
-and changes nothing — restart the Mac to pick up the new one, or stop the
-session and start a fresh one.
+and changes nothing. That happens when an update is waiting for your sessions to
+end, so stop the session and start a fresh one; if `mode` still says it a minute
+later, restart the Mac.
 
 One more flag, on an axis of its own — it combines with any wake mode and any
 `--while-…`:
@@ -224,8 +225,9 @@ rather than per-drive — there's no per-device version of it in the API at all 
 and it can't overrule an enclosure that decides for itself when to spin down. A
 disk already parked when the session starts stays parked. And if this Mac's
 background service is older than the app — which it is after an update, until
-you restart — it drops the request rather than failing it: the session runs, the
-disks don't stay awake, and the menu is where that's owned up to.
+your sessions end and it can reload — it drops the request rather than failing
+it: the session runs, the disks don't stay awake, and the menu is where that's
+owned up to.
 
 **Network shares aren't covered, and can't be.** macOS offers nothing at any
 layer that says "keep this SMB or AFP mount alive"; the only thing that works
@@ -400,8 +402,15 @@ button, and the stop shortcut ends it, exactly as if you had clicked the row.
 **In-app updates (Sparkle 2).** The menu bar and **Settings → General → Updates**
 check GitHub Releases for EdDSA-signed updates (`appcast.xml`) and prompt before
 installing, so an update never silently terminates a live session. Automatic
-checks can be toggled off there at any time. Because an in-place app update
-replaces the bundle while the root background service keeps running, restart
-your Mac (or run `keepy-uppy reset && keepy-uppy setup`) afterwards so the
-background daemon updates too.
+checks can be toggled off there at any time.
+
+**The background service updates itself, with no restart.** It looks for a newer
+build once a minute and switches to it when nothing is keeping this Mac awake.
+While a session is running it waits, and it also waits out a safety cooldown and
+any session due to resume when the battery recovers. It checks the new build's
+signature first and stays on the old one if that fails.
+
+One exception: the copy being replaced is the one that has to know how to do
+this, and 0.1.9 and earlier don't. After updating from one of those, restart
+your Mac once (or run `keepy-uppy reset && keepy-uppy setup`).
 

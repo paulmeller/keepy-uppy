@@ -293,7 +293,8 @@ let agentPlistName = "au.com.workwireless.keepy-uppy.agent.plist"
 /// so a version string built from the short version alone compares *equal* for
 /// every pair of builds this project has ever produced, including the pair
 /// Diagnostics exists to catch: an app updated in place, still talking to the
-/// daemon the previous copy registered, until this Mac restarts.
+/// daemon the previous copy registered, until that one is idle and makes way
+/// (`DaemonReload`, which compares the same number) or this Mac restarts.
 func bundleVersionText(shortVersion: String?, build: String?) -> String {
     // "unknown" rather than an empty string: a blank where a version should be
     // reads as a rendering failure rather than as missing information, and an

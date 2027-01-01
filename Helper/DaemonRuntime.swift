@@ -82,6 +82,11 @@ final class DaemonRuntime {
     private let power = PowerPlanHolder()
     private let observer: SafetyObserving
     private let bundlePath: String
+    /// Captured at construction, while the bundle on disk is still the one this
+    /// process was launched from.
+    private let runningVersion = bundleVersionText(of: .main)
+    private var reloadCadence = DaemonReload.Cadence()
+    private var lastReloadDecision: DaemonReload.Decision?
     private var timer: DispatchSourceTimer?
 
     /// Per-user structural refcounts of *proven* open connections to the
@@ -634,16 +639,7 @@ final class DaemonRuntime {
     private func tickLocked() {
         guard bundleStillExists() else {
             helperLogger.error("App bundle is gone; restoring sleep and exiting")
-            // Same shape, and same reasoning, as `start()`'s converge-to-safe,
-            // read in the other direction: the `SleepDisabled` write is the
-            // one that matters, because it would otherwise outlive this
-            // process and the reboot after it. The release is belt-and-braces
-            // — `exit(0)` runs no deinits, but `powerd` reaps a dead client's
-            // assertions anyway — and is here so that both axes are visibly
-            // put back on the way out.
-            _ = PowerControl.setSleepDisabled(false)
-            power.releaseAllAssertions()
-            exit(0)
+            restoreSleepAndExitLocked()
         }
 
         let now = Date()
@@ -794,6 +790,71 @@ final class DaemonRuntime {
         }
 
         _ = applyLocked()
+
+        // Last, so it sees the table as this tick leaves it: sessions that just
+        // expired are gone, and any that just auto-resumed are there.
+        checkForNewerBuildLocked(now: now)
+    }
+
+    /// Makes way for a newer build once nothing would be lost by it
+    /// (`DaemonReload`).
+    ///
+    /// Everything this daemon knows is in memory, so "nothing would be lost" is
+    /// more than having no sessions. Three other things count: sessions waiting
+    /// for the battery to recover, a safety cooldown — which a fresh daemon
+    /// would not know to enforce — and the record of why a guard last stopped
+    /// somebody's session, which their menu bar may not have asked for yet.
+    private func checkForNewerBuildLocked(now: Date) {
+        guard reloadCadence.isDue(at: now) else { return }
+        var signatureProblem: String?
+        let onDisk = DaemonReload.buildNumber(inBundleAt: bundlePath)
+        let decision = DaemonReload.decide(
+            runningVersionText: runningVersion,
+            buildOnDisk: onDisk,
+            activeSessionCount: sessions.sessions.count,
+            holdsUnfinishedBusiness: !pendingResume.isEmpty || safety.triggersSuppressed
+                || !safetyStops.records(asOf: now).isEmpty,
+            isValidlySigned: {
+                signatureProblem = HelperSignature.problem(inBundleAt: bundlePath)
+                return signatureProblem == nil
+            })
+        reloadCadence.record(decision, at: now)
+
+        // Once per change of mind, not once per look: a rejected build stays on
+        // disk, and would otherwise fill the log for as long as it did.
+        let isNews = decision != lastReloadDecision
+        lastReloadDecision = decision
+        let build = onDisk ?? "unknown"
+        switch decision {
+        case .upToDate, .unknown:
+            break
+        case .deferred:
+            if isNews {
+                helperLogger.log("Build \(build, privacy: .public) is installed; reloading once idle (running \(self.runningVersion, privacy: .public))")
+            }
+        case .rejected:
+            if isNews {
+                helperLogger.error("Build \(build, privacy: .public) is installed but its helper failed signature verification, so not reloading: \(signatureProblem ?? "", privacy: .public)")
+            }
+        case .reload:
+            helperLogger.log("Reloading: build \(build, privacy: .public) is installed, this is \(self.runningVersion, privacy: .public), and nothing is running")
+            restoreSleepAndExitLocked()
+        }
+    }
+
+    /// Same shape, and same reasoning, as `start()`'s converge-to-safe, read in
+    /// the other direction: the `SleepDisabled` write is the one that matters,
+    /// because it would otherwise outlive this process and the reboot after it.
+    /// The release is belt-and-braces — `exit(0)` runs no deinits, but `powerd`
+    /// reaps a dead client's assertions anyway — and is here so that both axes
+    /// are visibly put back on the way out.
+    ///
+    /// **Zero, specifically.** The launchd job relaunches on an *unsuccessful*
+    /// exit, and after a successful one waits until a client next calls.
+    private func restoreSleepAndExitLocked() -> Never {
+        _ = PowerControl.setSleepDisabled(false)
+        power.releaseAllAssertions()
+        exit(0)
     }
 
     private func bundleStillExists() -> Bool {

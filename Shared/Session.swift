@@ -453,7 +453,8 @@ struct Session: Equatable, Codable, Identifiable {
     // session that is not doing what was asked. The window is not theoretical:
     // the daemon is launched on demand and respawned only after an
     // *unsuccessful* exit, so replacing the app bundle in place restarts
-    // nothing, and the old daemon serves until the Mac reboots.
+    // nothing, and the old daemon serves until it is next idle
+    // (`DaemonReload`) — or, if it predates that, until the Mac reboots.
     //
     // The two directions cost differently, and neither is free:
     //

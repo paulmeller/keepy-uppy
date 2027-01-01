@@ -18,7 +18,8 @@ import Foundation
 /// demand and respawned only after an *unsuccessful* exit
 /// (`KeepAlive: {SuccessfulExit: false}` plus `MachServices`), so replacing the
 /// app bundle in place restarts nothing — the old daemon keeps serving until
-/// the Mac reboots. On the machine this was written on, the live daemon
+/// it is idle and notices (`DaemonReload`), or, if it predates that, until the
+/// Mac reboots. On the machine this was written on, the live daemon
 /// predates both axes and had been up for three days.
 ///
 /// ## Why a read-back rather than a version check

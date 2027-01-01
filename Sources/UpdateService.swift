@@ -16,9 +16,13 @@ enum UpdateFeed {
 
     /// Honest about both halves: what reaches the network (GitHub Releases,
     /// signed with EdDSA, never silently installing mid-session) and what an
-    /// in-place app swap does not replace automatically (the root daemon).
+    /// in-place app swap does not replace at once (the root daemon, which
+    /// follows when idle — `DaemonReload`).
+    ///
+    /// The last sentence is for whoever reads this straight after updating from
+    /// a daemon that predates `DaemonReload`, and can go once nobody does.
     static let updatesFootnote =
-        "Checks GitHub Releases for signed updates and asks before installing, so an update never ends a running session unasked. After installing an update, restart your Mac (or run keepy-uppy reset && keepy-uppy setup) so the background service picks up the new version too."
+        "Checks GitHub Releases for signed updates and asks before installing, so an update never ends a running session unasked. The background service switches to the new version by itself once nothing is keeping this Mac awake, no restart needed. Updating from 0.1.9 or earlier is the exception: restart your Mac once afterwards."
 }
 
 /// Thin wrapper around Sparkle 2's `SPUStandardUpdaterController`.

@@ -210,6 +210,18 @@ terminal.
 - [ ] With the daemon stopped and unregistered, `keepy-uppy run -- touch /tmp/ku-ran` exits 125 and does not create the file
 - [ ] `sudo launchctl kill -KILL system/au.com.workwireless.keepy-uppy.helper` during a `run`: within about 15 seconds a session is listed again, and the command never noticed
 
+**The daemon reloading itself after an update:**
+
+The decision is unit-tested (`DaemonReloadTests`). The exit, launchd's respawn
+and the signature check are not reachable from a test, and the signature check
+is compiled out of Debug builds, so these need two **signed Release** builds
+with different build numbers, the older one installed and running.
+
+- [ ] Idle: replace the app with the newer build. Within about a minute the helper's log says `Reloading`, its process goes away, and Settings → Diagnostics then shows the new build for the background service
+- [ ] With `keepy-uppy on` running: replace the app. The log says `reloading once idle`, the session and `pmset -g | grep -i sleepdisabled` (`1`) are undisturbed for several minutes, and `keepy-uppy off` both prints its normal result and is followed by the reload within seconds
+- [ ] Afterwards `keepy-uppy on --while-display` is accepted without logging out. The **agent** is not restarted by any of this, so this is an agent from the old build talking to a daemon from the new one
+- [ ] Replace the app with a newer build whose helper is ad-hoc signed: one `failed signature verification` line, not one a minute, and the old daemon goes on working
+
 **Agent hooks (`keepy-uppy hook`, `keepy-uppy integrate`):**
 
 The lease file, the settings-file edits and the installed command's quoting are
@@ -406,9 +418,9 @@ Triggers, and so do the per-rule wake mode, the per-rule lifetime, and the
 `defaults read` inspection of the wire shape. Nothing here repeats them.
 
 **Read this before running any of it.** The background service is a root
-`LaunchDaemon` that keeps running across an app update, so on a Mac that has not
-been restarted since installing this build, the service answering is the *old*
-one: `keepy-uppy mode` refuses outright, and the reason-carrying notification
+`LaunchDaemon` that keeps running across an app update. Since build 20 it
+reloads itself once idle; one from before that needs a restart. Until either has
+happened, the service answering is the *old* one: `keepy-uppy mode` refuses outright, and the reason-carrying notification
 falls back to the plain wording. Both of those are covered as their own items
 below, deliberately — but every other item that says "live" assumes a restart has
 happened, and running one against the old service proves nothing. The two version

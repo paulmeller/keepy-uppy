@@ -13,11 +13,14 @@ final class UpdateServiceTests: XCTestCase {
         XCTAssertEqual(decoded?.count, 32, "Ed25519 public key must decode to 32 bytes")
     }
 
-    func testUpdatesFootnoteDisclosesGitHubAndDaemonRestart() {
+    func testUpdatesFootnoteDisclosesGitHubAndThatTheDaemonReloadsItself() {
         let note = UpdateFeed.updatesFootnote.lowercased()
         XCTAssertTrue(note.contains("github"), note)
-        XCTAssertTrue(note.contains("restart"), note)
         XCTAssertTrue(note.contains("background service"), note)
+        XCTAssertTrue(note.contains("no restart needed"), note)
+        // The daemon being replaced is the one that has to know how, and the
+        // ones up to 0.1.9 do not.
+        XCTAssertTrue(note.contains("0.1.9"), note)
     }
 
     @MainActor
