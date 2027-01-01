@@ -5,6 +5,7 @@ enum OnboardingStep: Int, CaseIterable {
     case backgroundService, smartSetup, ready
 
     var next: OnboardingStep? { OnboardingStep(rawValue: rawValue + 1) }
+    var previous: OnboardingStep? { OnboardingStep(rawValue: rawValue - 1) }
 
     /// Nothing later works until the background service does, so the first step
     /// waits for it. Leaving altogether is always possible.

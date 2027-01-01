@@ -39,6 +39,12 @@ final class OnboardingFlowTests: XCTestCase {
         XCTAssertNil(OnboardingStep.ready.next)
     }
 
+    func testEachStepLeadsBackToTheOneBefore() {
+        XCTAssertNil(OnboardingStep.backgroundService.previous)
+        XCTAssertEqual(OnboardingStep.smartSetup.previous, .backgroundService)
+        XCTAssertEqual(OnboardingStep.ready.previous, .smartSetup)
+    }
+
     func testOnlyTheFirstStepWaitsForTheService() {
         for service in [OnboardingService.State.notEnabled, .needsApproval] {
             XCTAssertFalse(OnboardingStep.backgroundService.canContinue(service))

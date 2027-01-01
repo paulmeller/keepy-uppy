@@ -36,6 +36,22 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
     }
 }
 
+/// Repeats the "Step 2 of 3" beside it, so VoiceOver skips it.
+private struct OnboardingStepDots: View {
+    let current: OnboardingStep
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(OnboardingStep.allCases, id: \.self) { step in
+                Circle()
+                    .fill(step == current ? Color.accentColor : Color.secondary.opacity(0.3))
+                    .frame(width: 6, height: 6)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
 private struct OnboardingView: View {
     @ObservedObject var service: OnboardingService
     let close: () -> Void
@@ -52,9 +68,12 @@ private struct OnboardingView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Step \(step.rawValue + 1) of \(OnboardingStep.allCases.count)")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 8) {
+                    Text("Step \(step.rawValue + 1) of \(OnboardingStep.allCases.count)")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    OnboardingStepDots(current: step)
+                }
                 Text(onboardingTitle(step))
                     .font(.title2.weight(.semibold))
             }
@@ -71,8 +90,14 @@ private struct OnboardingView: View {
             HStack {
                 if step != .ready {
                     Button("Set Up Later", action: close)
+                        .keyboardShortcut(.cancelAction)
                 }
                 Spacer()
+                // Not on the last step: the choices have been carried out by
+                // then.
+                if step == .smartSetup, let previous = step.previous {
+                    Button("Back") { step = previous }
+                }
                 primaryButton
                     .keyboardShortcut(.defaultAction)
             }
@@ -142,8 +167,15 @@ private struct OnboardingView: View {
     private var ready: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 12) {
-                Image(systemName: MenuBarIconStylePreference.fallback.symbol(active: true))
-                    .font(.system(size: 32))
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color.accentColor)
+                    .frame(width: 44, height: 44)
+                    .overlay {
+                        Image(systemName: MenuBarIconStylePreference.fallback.symbol(active: true))
+                            .font(.system(size: 24, weight: .medium))
+                            .foregroundStyle(.white)
+                    }
+                    .accessibilityHidden(true)
                 Text(onboardingReadyText)
                     .fixedSize(horizontal: false, vertical: true)
             }

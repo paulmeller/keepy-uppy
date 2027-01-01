@@ -46,7 +46,7 @@ observable from any test.
 **Settings → Safety & Guards:**
 - [ ] Settings → Safety & Guards: lowering the battery cutoff and confirming (via `keepy-uppy status`) the daemon picks it up within ~5s without restarting anything
 - [ ] **Play a sound when the lid closes on battery**: with it on, a default-mode session running and the charger out, shutting the lid plays one sound within a few seconds. Silent on the charger, with no session, with a "lid open only" session, or with it off
-- [ ] Run a session for over five minutes and let it end by itself: the idle menu shows `Last: …` with the right length, time and battery, clicking it removes it, and **Recent Sessions** still lists it. Clear empties the list, with Settings open and after reopening it
+- [ ] Run a session for over five minutes and let it end by itself: the idle menu shows `Last: …` with the right length, time and battery, clicking it removes it, and **Recent Sessions** still lists it. Clear asks first, then empties the list, with Settings open and after reopening it
 - [ ] The same after a real low-battery stop with the lid shut, opened again **hours later**: the entry says it was stopped because the battery was running out, and is dated to the night before rather than to when the lid opened
 - [ ] On **Permissive**, shut and on battery under heavy load: if the Mac goes from cool to throttling inside three minutes, sessions stop before critical and the daemon log line ends `thermal trend rising`
 
@@ -311,6 +311,8 @@ here, and running it is what finishes `wakeModeSettingsExplanation`'s copy for
 The hot-key and Diagnostics halves of this plan have sections of their own
 below, written by the tasks that built them; nothing here repeats them.
 
+- [ ] Escape closes Settings, from the sidebar and from a text field. In the search field it clears the search first. While a shortcut is being recorded, or over the New Trigger sheet, it cancels only that
+- [ ] Search "battery": clicking a result opens its pane and highlights that row alone. Search nonsense: the sidebar says there are no results rather than listing the five panes
 - [ ] Settings shows five tabs — General, Triggers, Display, Safety & Guards, CLI & Advanced — all five labels fully visible at the window's fixed width, and switching tabs does not resize the window sideways
 - [ ] The wake-mode picker is on **Display**, with Plan 6's "Keep attached disks awake" toggle **directly beneath it**, and the picker's scope note ("Sessions you start from the menu from now on use this…") is on the pane and unchanged — a tab called Display must not read as machine-wide lid policy
 - [ ] Every `README.md` pointer to those two controls says **Display**, not General, and no pointer anywhere still says "Settings → Safety"
@@ -471,6 +473,7 @@ verbs they name and are not a general promise about any future mismatch.
 - [ ] A build with this change finds and installs a properly signed update from that feed
 - [ ] …and refuses it after one character of the published `appcast.xml` is changed, and again with the feed intact but the archive altered
 - [ ] On an account that has never run it, the setup window opens on first launch, in front of other apps. Continue is unavailable until the background service is running, and becomes available without a relaunch once it is approved in System Settings
+- [ ] Back on the second step returns to the first with the ticks kept. Escape closes the window on either
 - [ ] Close the window half way: it does not open again on the next launch. On a Mac already set up it never opens
 - [ ] Only coding assistants installed here and not yet set up are offered, and nothing is ticked that was not already on. A Mac with no battery is not offered auto-resume
 
