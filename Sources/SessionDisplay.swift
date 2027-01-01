@@ -2375,3 +2375,100 @@ let diagnosticsLogCommand =
 /// telling somebody to paste a root command they do not need is how a habit of
 /// pasting root commands starts.
 let diagnosticsSectionFootnote = "Everything Keepy Uppy has written to the system log — the menu bar app, the background service, the agent and the command line together. Paste it into Terminal; add --last 1h to narrow it down. It's the useful thing to attach to a bug report. Some values come back as <private>: that's macOS redacting them, not a gap in the log."
+
+let copyDiagnosticsTitle = "Copy Diagnostics"
+
+/// Says what is left out as well as what is copied, because this is meant to
+/// be pasted somewhere public and people should know that before they press it.
+let copyDiagnosticsNote = "A short summary to paste into a bug report: versions, how many sessions are running, safety settings, battery and heat, and recent safety stops. It leaves out app names, file paths and web addresses."
+
+/// A plain-text snapshot for a bug report.
+///
+/// **Nothing that identifies a person or what they are doing may go in here**,
+/// because the result ends up in public issues. A session's `kind` can hold an
+/// app, process or volume name or a network address, so it is never read: a
+/// session contributes its wake mode and nothing else. A stop contributes its
+/// reason and age, without its session or user ID. Trigger rules, scripts and
+/// webhooks are not parameters at all. `DiagnosticsReportTests` checks this for
+/// every kind of session there is.
+///
+/// Sessions and telemetry are only reported while the service is answering.
+/// The app keeps the last values it heard, and old ones would be read as
+/// current.
+func diagnosticsReport(appVersion: String,
+                       daemonReachability: DaemonReachability,
+                       sessions: [Session],
+                       telemetry: DaemonTelemetry?,
+                       safetyConfig: SafetyConfig,
+                       recentStops: [SafetyStopRecord],
+                       osVersion: String,
+                       now: Date) -> String {
+    var isAnswering = false
+    if case .reachable = daemonReachability { isAnswering = true }
+
+    var lines = [
+        "Keepy Uppy: \(appVersion)",
+        "macOS: \(osVersion)",
+        "Background service: \(daemonVersionRowValue(daemonReachability))",
+        "Active sessions: \(isAnswering ? diagnosticsSessionSummary(sessions) : "unknown")",
+        "",
+        "Safety settings",
+        "- Battery cutoff: \(safetyConfig.batteryCutoff.map { "\($0)%" } ?? "off")",
+        "- Stricter with the lid closed: \(safetyConfig.lidClosedStricter ? "on" : "off")",
+        "- Heat sensitivity: \(safetyConfig.thermalSensitivity.rawValue)",
+        "- Longest session: \(safetyConfig.maxSessionDuration.map(diagnosticsDurationText) ?? "no limit")",
+        "- Resume after charging: \(safetyConfig.resumeWhenBatteryCharged ? "at \(safetyConfig.batteryResumeThreshold)%" : "off")",
+        "",
+    ]
+
+    if isAnswering, let telemetry {
+        lines += [
+            "Right now",
+            "- Power: \(diagnosticsPowerSourceText(telemetry.powerSource))",
+            "- Battery: \(telemetry.batteryPercentage.map { "\($0)%" } ?? "unknown")",
+            "- Heat: \(diagnosticsThermalText(telemetry.thermalLevel))",
+            "- Lid: \(telemetry.lidClosed ? "closed" : "open")",
+        ]
+    } else {
+        lines.append("Right now: not available")
+    }
+
+    lines += ["", "Recent safety stops: \(recentStops.isEmpty ? "none" : "\(recentStops.count)")"]
+    lines += recentStops.sorted { $0.endedAt > $1.endedAt }.map {
+        "- \($0.reason.rawValue), \(agoText(now.timeIntervalSince($0.endedAt)))"
+    }
+    return lines.joined(separator: "\n")
+}
+
+/// "3 (system ×1, clamshell ×2)". The wake modes keep their code names, since
+/// the reader is whoever is handling the bug report.
+private func diagnosticsSessionSummary(_ sessions: [Session]) -> String {
+    guard !sessions.isEmpty else { return "none" }
+    let modes = WakeMode.allCases.compactMap { mode -> String? in
+        let count = sessions.filter { $0.wakeMode == mode }.count
+        return count > 0 ? "\(mode.rawValue) ×\(count)" : nil
+    }
+    return "\(sessions.count) (\(modes.joined(separator: ", ")))"
+}
+
+private func diagnosticsDurationText(_ duration: TimeInterval) -> String {
+    let minutes = Int(duration / 60)
+    return minutes % 60 == 0 ? "\(minutes / 60)h" : "\(minutes / 60)h \(minutes % 60)m"
+}
+
+private func diagnosticsPowerSourceText(_ source: PowerSource) -> String {
+    switch source {
+    case .battery: return "battery"
+    case .acPower: return "plugged in"
+    case .unknown: return "unknown"
+    }
+}
+
+private func diagnosticsThermalText(_ level: ThermalLevel) -> String {
+    switch level {
+    case .nominal: return "nominal"
+    case .fair: return "fair"
+    case .serious: return "serious"
+    case .critical: return "critical"
+    }
+}

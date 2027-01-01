@@ -169,6 +169,10 @@ struct AdvancedSettingsTab: View {
                 Text(daemonDiagnosticsSentence(reachability, appVersion: appVersion))
                     .settingsFootnote()
 
+                SettingsRow(copyDiagnosticsNote) {
+                    CopyDiagnosticsButton(report: currentDiagnosticsReport)
+                }
+
                 CommandToCopy(command: diagnosticsLogCommand)
             } header: {
                 Text("Diagnostics")
@@ -252,6 +256,19 @@ struct AdvancedSettingsTab: View {
         if let outcome { prompt = outcome }
     }
 
+    /// Put together when the button is pressed rather than kept up to date,
+    /// which is what lets `daemon` stay unobserved here.
+    private func currentDiagnosticsReport() -> String {
+        diagnosticsReport(appVersion: appVersion,
+                          daemonReachability: reachability,
+                          sessions: daemon.sessions,
+                          telemetry: daemon.telemetry,
+                          safetyConfig: SafetyConfigStore.load(),
+                          recentStops: SafetyStopHistoryStore.load().entries,
+                          osVersion: ProcessInfo.processInfo.operatingSystemVersionString,
+                          now: Date())
+    }
+
     /// One round trip, and its answer is the whole state: a version means the
     /// daemon answered, `nil` means it did not. Nothing is cached between
     /// visits, on the same rule the CLI section follows about the filesystem —
@@ -269,6 +286,36 @@ struct AdvancedSettingsTab: View {
             let version = await daemon.version()
             asking = false
             reachability = version.map { .reachable(version: $0) } ?? .unreachable
+        }
+    }
+}
+
+/// Copies the report, and says so for a couple of seconds.
+///
+/// It goes back to its own name afterwards, unlike `CommandToCopy`: the command
+/// never changes, but pressing this again copies a newer report.
+private struct CopyDiagnosticsButton: View {
+    let report: () -> String
+    /// Counts presses, so that pressing again restarts the two seconds.
+    @State private var presses = 0
+    @State private var copied = false
+
+    var body: some View {
+        Button {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(report(), forType: .string)
+            copied = true
+            presses += 1
+        } label: {
+            Label(copied ? "Copied" : copyDiagnosticsTitle,
+                  systemImage: copied ? "checkmark" : "doc.on.doc")
+        }
+        .task(id: presses) {
+            guard copied else { return }
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            // Cancelled means pressed again, and that press has its own wait.
+            guard !Task.isCancelled else { return }
+            copied = false
         }
     }
 }

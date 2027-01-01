@@ -424,6 +424,10 @@ mechanism was verified out-of-band (a tool built the same way,
 - [ ] **Layout**, which nothing in the suite checks: the sentence and the footer
   wrap rather than clip in the 560pt pane, and the command box does not overflow
   it. The same open item Task 5 left for the Command Line section above it
+- [ ] With a session running, press Copy Diagnostics: it says Copied with a
+  checkmark for about two seconds, then goes back. Paste it into a text editor:
+  the versions, the session count and the safety settings match what the app
+  shows, and no app name, path or address appears
 - [ ] Press Copy, then paste into Terminal and run it **as pasted, with no
   `sudo`**: it runs, and returns lines from the app *and* the background service
   (`…keepy-uppy:app` and `…keepy-uppy.helper:daemon` both appear). Some values

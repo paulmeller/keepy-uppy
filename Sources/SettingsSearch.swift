@@ -156,7 +156,8 @@ let settingsIndex: [SettingsIndexEntry] = [
     .init(title: remoteCockpitTitle, tab: .advanced,
           keywords: ["tailscale", "phone", "web page", "browser", "qr code", "token", "port", "remote control"]),
     .init(title: "Diagnostics", tab: .advanced,
-          keywords: ["log", "version", "debug", "issue", "report a bug", "support"]),
+          keywords: ["log", "version", "debug", "issue", "report a bug", "support",
+                     "copy diagnostics"]),
 ]
 
 /// Matches on the title first, then the keywords, and returns nothing for a

@@ -3294,7 +3294,8 @@ final class DiagnosticsCopyTests: XCTestCase {
     /// already wrong, is a way to reach the hazard by accident.
     func testNothingHereOffersTheResetPath() {
         let copy = everyState.map { daemonDiagnosticsSentence($0, appVersion: appVersion) }
-            + [diagnosticsSectionFootnote, diagnosticsLogCommand]
+            + [diagnosticsSectionFootnote, diagnosticsLogCommand,
+               copyDiagnosticsTitle, copyDiagnosticsNote]
         for text in copy {
             let lowered = text.lowercased()
             XCTAssertFalse(lowered.contains("reset"), text)
@@ -3372,6 +3373,137 @@ final class DiagnosticsCopyTests: XCTestCase {
     }
 }
 
+/// The text Copy Diagnostics puts on the clipboard.
+final class DiagnosticsReportTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1_000_000)
+
+    private func session(_ kind: SessionKind = .indefinite, mode: WakeMode = .system,
+                         owner: String = "app") -> Session {
+        Session(id: UUID(), kind: kind, owner: ClientID(rawValue: owner), ownerUID: 50_123,
+                persistence: .detached, origin: .trigger, startedAt: now,
+                triggerID: UUID(), wakeMode: mode, keepsDisksAwake: false)
+    }
+
+    private func stop(_ reason: SafetyReason, secondsAgo: TimeInterval) -> SafetyStopRecord {
+        SafetyStopRecord(sessionID: UUID(), ownerUID: 50_123, reason: reason,
+                         endedAt: now.addingTimeInterval(-secondsAgo))
+    }
+
+    private let telemetry = DaemonTelemetry(
+        batteryPercentage: 64, powerSource: .battery, isCharged: false,
+        effectiveBatteryCutoff: 10, estimatedMinutesUntilBatteryCutoff: 90,
+        thermalLevel: .fair, thermalTrend: .steady, lidClosed: false,
+        triggersSuppressedUntil: nil, suppressionReason: nil,
+        pendingResumeCount: 0, pendingResumeThreshold: nil)
+
+    private func report(_ reachability: DaemonReachability = .reachable(version: "0.2.0 (7)"),
+                        sessions: [Session] = [], telemetry: DaemonTelemetry? = nil,
+                        config: SafetyConfig = .default,
+                        stops: [SafetyStopRecord] = []) -> String {
+        diagnosticsReport(appVersion: "0.2.0 (8)", daemonReachability: reachability,
+                          sessions: sessions, telemetry: telemetry, safetyConfig: config,
+                          recentStops: stops, osVersion: "Version 13.6", now: now)
+    }
+
+    func testAFullReportReadsAsWritten() {
+        XCTAssertEqual(
+            report(sessions: [session(mode: .clamshell), session(), session(mode: .clamshell)],
+                   telemetry: telemetry,
+                   stops: [stop(.thermal, secondsAgo: 7_200), stop(.lowBattery, secondsAgo: 300)]),
+            """
+            Keepy Uppy: 0.2.0 (8)
+            macOS: Version 13.6
+            Background service: 0.2.0 (7)
+            Active sessions: 3 (system ×1, clamshell ×2)
+
+            Safety settings
+            - Battery cutoff: 10%
+            - Stricter with the lid closed: on
+            - Heat sensitivity: balanced
+            - Longest session: 8h
+            - Resume after charging: off
+
+            Right now
+            - Power: battery
+            - Battery: 64%
+            - Heat: fair
+            - Lid: open
+
+            Recent safety stops: 2
+            - lowBattery, 5 minutes ago
+            - thermal, 2 hours ago
+            """)
+    }
+
+    func testSettingsThatAreOffSaySo() {
+        var config = SafetyConfig.default
+        config.batteryCutoff = nil
+        config.maxSessionDuration = nil
+        config.lidClosedStricter = false
+        config.thermalSensitivity = .off
+        let text = report(config: config)
+        XCTAssertTrue(text.contains("Battery cutoff: off"), text)
+        XCTAssertTrue(text.contains("Longest session: no limit"), text)
+        XCTAssertTrue(text.contains("Stricter with the lid closed: off"), text)
+        XCTAssertTrue(text.contains("Heat sensitivity: off"), text)
+        XCTAssertTrue(text.contains("Active sessions: none"), text)
+        XCTAssertTrue(text.contains("Recent safety stops: none"), text)
+    }
+
+    func testResumingAfterChargingNamesTheChargeItWaitsFor() {
+        var config = SafetyConfig.default
+        config.resumeWhenBatteryCharged = true
+        config.batteryResumeThreshold = 80
+        config.maxSessionDuration = 90 * 60
+        let text = report(config: config)
+        XCTAssertTrue(text.contains("Resume after charging: at 80%"), text)
+        XCTAssertTrue(text.contains("Longest session: 1h 30m"), text)
+    }
+
+    /// The app holds on to the last answer it got, and that is not what is
+    /// happening now.
+    func testOldReadingsAreNotReportedWhenTheServiceIsNotAnswering() {
+        for state in [DaemonReachability.unasked, .unreachable] {
+            let text = report(state, sessions: [session()], telemetry: telemetry)
+            XCTAssertTrue(text.contains("Active sessions: unknown"), text)
+            XCTAssertTrue(text.contains("Right now: not available"), text)
+            XCTAssertFalse(text.contains("64%"), text)
+        }
+    }
+
+    /// The report is the same whatever a session is waiting on and whoever
+    /// started it, so no name, path or address can reach it. Written over every
+    /// kind of session, so a new one is covered without anybody remembering to.
+    func testNothingAboutWhatASessionWatchesEverAppears() {
+        let plain = report(sessions: [session()])
+        for family in SessionKind.Family.allCases {
+            let kind = family.sampleKind(deadline: now.addingTimeInterval(60))
+            XCTAssertEqual(report(sessions: [session(kind, owner: "/Users/someone/tool")]), plain,
+                           family.rawValue)
+        }
+        let personal: [SessionKind] = [
+            .whileProcessRunning(processName: "/Users/someone/secret-tool"),
+            .whileAppRunning(bundleID: "com.example.secret"),
+            .whileVolumeMounted(name: "Someone's Backup"),
+            .whileOnSubnet(cidr: "10.1.2.0/24"),
+            .whileProcessRunning(processName: "https://example.com/hook?token=abc"),
+        ]
+        for kind in personal {
+            XCTAssertEqual(report(sessions: [session(kind)]), plain)
+        }
+    }
+
+    func testNoSessionTriggerOrUserIDAppears() {
+        let running = session()
+        let stopped = stop(.maxDuration, secondsAgo: 60)
+        let text = report(sessions: [running], telemetry: telemetry, stops: [stopped])
+        for id in [running.id, running.triggerID!, stopped.sessionID] {
+            XCTAssertFalse(text.contains(id.uuidString), text)
+        }
+        XCTAssertFalse(text.contains("50123"), text)
+        XCTAssertTrue(text.contains("maxDuration, 1 minute ago"), text)
+    }
+}
 
 /// The rule that stops two grey advisory lines stacking above the sessions.
 final class MenuLidCaveatSuppressionTests: XCTestCase {
