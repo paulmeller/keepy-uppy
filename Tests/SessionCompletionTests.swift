@@ -357,6 +357,8 @@ final class SessionCompletionTests: XCTestCase {
         SessionCompletionClaims.claim(id.lowercased(), now: t0)
         XCTAssertTrue(SessionCompletionClaims.isClaimed(id))
         XCTAssertFalse(SessionCompletionClaims.isClaimed(UUID().uuidString))
+        SessionCompletionClaims.release(id)
+        XCTAssertFalse(SessionCompletionClaims.isClaimed(id), "picked up again, so its ending is news")
     }
 
     func testClaimingPrunesOldClaimsAndNothingElse() {

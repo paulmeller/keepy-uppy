@@ -117,6 +117,8 @@ let settingsIndex: [SettingsIndexEntry] = [
           keywords: ["rule", "automatic", "automation", "when", "condition", "battery", "charged", "fully charged"]),
     .init(title: "Schedule", tab: .triggers,
           keywords: ["time of day", "weekdays", "weekend", "recurring", "9 to 5", "office hours", "calendar"]),
+    .init(title: agentIntegrationsTitle, tab: .triggers,
+          keywords: ["claude code", "codex", "antigravity", "agy", "ai", "coding assistant", "hooks", "integrate"]),
     .init(title: "On session end", tab: .triggers,
           keywords: ["script", "webhook", "hook", "post", "run a command", "finished"]),
 

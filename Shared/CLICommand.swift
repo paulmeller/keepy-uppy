@@ -60,6 +60,11 @@ enum CLICommand: Equatable {
     /// condition, and no persistence either: `run` is the one CLI session that
     /// is `.clientBound` (`CLI/RunCommand.swift`).
     case run(command: [String], power: PowerRequest, notify: Bool)
+    /// What an AI coding tool's own hooks call: "working", "waiting", "done".
+    case hook(HookRequest)
+    /// Adds those hooks to the tools' settings files, or takes them out.
+    /// `tool` is `nil` for "every one that applies".
+    case integrate(IntegrateAction, tool: AgentHookTool?, dryRun: Bool)
     case setup
     /// Tears down both background-service registrations. The recovery path
     /// for a daemon launchd has wedged: a stale or unresolvable job
@@ -69,6 +74,24 @@ enum CLICommand: Equatable {
     /// through `SMAppService.unregister()` lets `smd` do the privileged
     /// eviction on the user's behalf, so recovering never requires sudo.
     case reset
+}
+
+struct HookRequest: Equatable {
+    enum Event: Equatable {
+        case active(ttl: TimeInterval)
+        case idle(grace: TimeInterval)
+        case end
+    }
+    let event: Event
+    /// Free text: any tool may call this, not only those `integrate` knows.
+    let tool: String
+    /// The tool's own session id, or `hookKeyFromStandardInput`.
+    let key: String
+    let notify: Bool
+}
+
+enum IntegrateAction: String, CaseIterable {
+    case status, install, remove
 }
 
 /// Named once: the command list appears in both failure messages below, and
@@ -81,7 +104,7 @@ enum CLICommand: Equatable {
 /// runs the link with no arguments and reads stderr as proof the entry resolves
 /// to a runnable binary — so it now reads this instead of a copy of it, and a
 /// ninth verb changes one line.
-let cliUsage = "usage: keepy-uppy on|off|run|mode|status|sessions|finished|setup|reset"
+let cliUsage = "usage: keepy-uppy on|off|run|mode|status|sessions|finished|hook|integrate|setup|reset"
 
 /// Pure: no I/O, no XPC, no process exit — fully testable. `now` is
 /// injected so duration parsing can be tested without depending on the
@@ -97,6 +120,10 @@ func parseCLIArguments(_ args: [String], now: Date = Date()) -> Result<CLIComman
         return parseOff(rest)
     case "run":
         return parseRun(rest)
+    case "hook":
+        return parseHook(rest)
+    case "integrate":
+        return parseIntegrate(rest)
     case "mode":
         return parseMode(rest)
     case "status":
@@ -823,6 +850,109 @@ private func parseFinished(_ args: [String]) -> Result<CLICommand, CLIParseError
     }
 
     return .success(.finished(tool: tool.value))
+}
+
+private let hookUsage = "usage: keepy-uppy hook active --tool <name> --key <session> [--ttl 15m]"
+    + " | hook idle --tool <name> --key <session> [--grace 2m] [\(notifyFlag)]"
+    + " | hook end --tool <name> --key <session> [\(notifyFlag)]"
+    + " (--key \(hookKeyFromStandardInput) reads the session id from the JSON on stdin)"
+
+/// Each event takes only the options that mean something to it: `idle --ttl`
+/// and `active --notify` are mistakes, and a hook that swallowed one would go on
+/// being wrong in a place nobody looks.
+private func parseHook(_ args: [String]) -> Result<CLICommand, CLIParseError> {
+    var scanner = ArgumentScanner(args, verb: "hook", usage: hookUsage)
+    guard let event = scanner.next(), ["active", "idle", "end"].contains(event) else {
+        return .failure(CLIParseError(message: "hook needs one of active, idle or end; \(hookUsage)"))
+    }
+    var tool = ExclusiveChoice<String>(group: ["--tool"])
+    var key = ExclusiveChoice<String>(group: ["--key"])
+    var window = ExclusiveChoice<TimeInterval>(group: ["--ttl", "--grace"])
+    var notify = ExclusiveChoice<Bool>(group: [notifyFlag])
+
+    while let token = scanner.next() {
+        switch (token, event) {
+        case ("--tool", _), ("--key", _):
+            switch scanner.value(for: token) {
+            case .success(let value):
+                guard !value.isEmpty else {
+                    return .failure(CLIParseError(message: "\(token) needs a value"))
+                }
+                let error = token == "--tool" ? tool.choose(value, by: token) : key.choose(value, by: token)
+                if let error { return .failure(error) }
+            case .failure(let error): return .failure(error)
+            }
+        case ("--ttl", "active"), ("--grace", "idle"):
+            switch scanner.value(for: token).flatMap(parseLeaseWindow) {
+            case .success(let value):
+                if let error = window.choose(value, by: token) { return .failure(error) }
+            case .failure(let error): return .failure(error)
+            }
+        case (notifyFlag, "idle"), (notifyFlag, "end"):
+            if let error = notify.choose(true, by: token) { return .failure(error) }
+        default:
+            return .failure(CLIParseError(
+                message: "unknown option '\(token)' for 'hook \(event)'; \(hookUsage)"))
+        }
+    }
+
+    guard let tool = tool.value, let key = key.value else {
+        return .failure(CLIParseError(message: "hook needs both --tool and --key; \(hookUsage)"))
+    }
+    let parsed: HookRequest.Event
+    switch event {
+    case "active": parsed = .active(ttl: window.value ?? HookLeaseManager.defaultTTL)
+    case "idle": parsed = .idle(grace: window.value ?? HookLeaseManager.defaultGrace)
+    default: parsed = .end
+    }
+    return .success(.hook(HookRequest(event: parsed, tool: tool, key: key, notify: notify.value ?? false)))
+}
+
+/// A duration a lease can really have. `parseDuration` accepts anything `Double`
+/// does, `-5m` and `nanm` included, and the daemon refuses to renew a lease past
+/// `SessionEngine.maxSessionDuration` — better said here than in a hook.
+private func parseLeaseWindow(_ string: String) -> Result<TimeInterval, CLIParseError> {
+    parseDuration(string).flatMap { value in
+        guard value.isFinite, value > 0, value <= SessionEngine.maxSessionDuration else {
+            return .failure(CLIParseError(
+                message: "'\(string)' is out of range — use more than 0 and at most 8h"))
+        }
+        return .success(value)
+    }
+}
+
+private let integrateUsage = "usage: keepy-uppy integrate <"
+    + IntegrateAction.allCases.map(\.rawValue).joined(separator: "|") + "> [--tool <"
+    + AgentHookTool.allCases.map(\.rawValue).joined(separator: "|") + ">] [--dry-run]"
+
+private func parseIntegrate(_ args: [String]) -> Result<CLICommand, CLIParseError> {
+    var scanner = ArgumentScanner(args, verb: "integrate", usage: integrateUsage)
+    guard let action = scanner.next().flatMap(IntegrateAction.init(rawValue:)) else {
+        return .failure(CLIParseError(
+            message: "integrate needs one of status, install or remove; \(integrateUsage)"))
+    }
+    var tool = ExclusiveChoice<AgentHookTool>(group: ["--tool"])
+    var dryRun = ExclusiveChoice<Bool>(group: ["--dry-run"])
+
+    while let token = scanner.next() {
+        switch token {
+        case "--tool":
+            switch scanner.value(for: token) {
+            case .success(let name):
+                guard let known = AgentHookTool(argument: name) else {
+                    return .failure(CLIParseError(message: "no integration for '\(name)'; \(integrateUsage)"))
+                }
+                if let error = tool.choose(known, by: token) { return .failure(error) }
+            case .failure(let error): return .failure(error)
+            }
+        // `status` changes nothing, so asking it not to is a misunderstanding.
+        case "--dry-run" where action != .status:
+            if let error = dryRun.choose(true, by: token) { return .failure(error) }
+        default:
+            return .failure(scanner.unknownOption(token))
+        }
+    }
+    return .success(.integrate(action, tool: tool.value, dryRun: dryRun.value ?? false))
 }
 
 /// `sessions`, `setup` and `reset` take no options at all, so every argument

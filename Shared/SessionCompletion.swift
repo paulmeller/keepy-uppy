@@ -233,6 +233,11 @@ enum SessionCompletionClaims {
         defaults.set(now, forKey: key(sessionID))
     }
 
+    /// For a session that was announced as finished and then picked up again.
+    static func release(_ sessionID: String) {
+        defaults.removeObject(forKey: key(sessionID))
+    }
+
     static func isClaimed(_ sessionID: String) -> Bool {
         defaults.object(forKey: key(sessionID)) != nil
     }

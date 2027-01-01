@@ -58,6 +58,10 @@ completion hook straight into Keepy Uppy for exact task-level precision:
 ]}]}}
 ```
 
+For Claude Code, Codex CLI and Antigravity there's a sharper option: **Settings →
+Triggers → Agent Integrations**, or `keepy-uppy integrate install`. The Mac stays
+awake while the agent is working and can sleep once it's only waiting for you.
+
 Then have it ping you, run a script, or POST a webhook the moment the work
 finishes — whether that's a build, an agent run, or an eight-hour render.
 

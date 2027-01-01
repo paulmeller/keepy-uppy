@@ -123,7 +123,9 @@ enum CLIBundleGuard {
         // `mode` is pure XPC, like `on` and `off`: it needs the daemon, never
         // the bundle it was shipped in. Refusing it through the link would break
         // a working verb for no gain.
-        case .on, .off, .run, .mode, .status, .sessions, .finished: return nil
+        // `integrate` writes this binary's path into other tools' settings, but
+        // it resolves the link first, so it does not need the bundle either.
+        case .on, .off, .run, .hook, .integrate, .mode, .status, .sessions, .finished: return nil
         }
     }
 

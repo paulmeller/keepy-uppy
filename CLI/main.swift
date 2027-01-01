@@ -106,6 +106,13 @@ if case .run(let arguments, let power, let notify) = command {
     runCommand(arguments, power: power, notify: notify)
 }
 
+// `hook` makes several daemon calls under a file lock, and `integrate` makes
+// none at all, so neither fits the one-message shape below either.
+if case .hook(let request) = command { hookCommand(request) }
+if case .integrate(let action, let tool, let dryRun) = command {
+    integrateCommand(action, tool: tool, dryRun: dryRun)
+}
+
 // `setup` and `reset` need this process to be able to see the `.app` bundle it
 // was shipped in, and through a link on the `PATH` it cannot — `Bundle.main`
 // resolves to the *link's* directory, measured, while `bundleIdentifier` goes on
@@ -314,7 +321,7 @@ case .sessions:
         semaphore.signal()
     }
 
-case .finished, .run:
+case .finished, .run, .hook, .integrate:
     fatalError("handled above, before the daemon connection is attempted")
 
 case .setup:

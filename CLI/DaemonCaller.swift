@@ -7,18 +7,7 @@ import Foundation
 /// stops it. Every call here is bounded, because the callers include hooks that
 /// an AI coding tool is waiting on.
 final class DaemonCaller {
-    enum CallError: Error, Equatable {
-        /// The daemon answered, and said no.
-        case refused(String)
-        /// Nothing usable came back: no daemon, a broken connection, a timeout.
-        case unreachable(String)
-
-        var message: String {
-            switch self {
-            case .refused(let message), .unreachable(let message): return message
-            }
-        }
-    }
+    typealias CallError = DaemonCallError
 
     let connection: NSXPCConnection
     private let timeout: TimeInterval
@@ -42,6 +31,14 @@ final class DaemonCaller {
     func stopSession(_ id: String) -> Result<Void, CallError> {
         call { proxy, finish in
             proxy.stopSession(id) { ok, error in
+                finish(ok ? .success(()) : .failure(.refused(error ?? "failed")))
+            }
+        }
+    }
+
+    func renewLease(_ id: String, until: Date) -> Result<Void, CallError> {
+        call { proxy, finish in
+            proxy.renewLease(id, until: until) { ok, error in
                 finish(ok ? .success(()) : .failure(.refused(error ?? "failed")))
             }
         }

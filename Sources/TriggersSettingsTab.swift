@@ -91,6 +91,8 @@ struct TriggersSettingsTab: View {
                 SettingsPaneHeader(tab: .triggers)
             }
 
+            AgentIntegrationsSection()
+
             Section {
                 LabeledContent("Script") {
                     HStack {

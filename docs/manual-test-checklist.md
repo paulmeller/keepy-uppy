@@ -210,6 +210,20 @@ terminal.
 - [ ] With the daemon stopped and unregistered, `keepy-uppy run -- touch /tmp/ku-ran` exits 125 and does not create the file
 - [ ] `sudo launchctl kill -KILL system/au.com.workwireless.keepy-uppy.helper` during a `run`: within about 15 seconds a session is listed again, and the command never noticed
 
+**Agent hooks (`keepy-uppy hook`, `keepy-uppy integrate`):**
+
+The lease file, the settings-file edits and the installed command's quoting are
+unit-tested in temporary directories. Whether each tool really fires these
+events is not something a test here can know.
+
+- [ ] `keepy-uppy integrate install --dry-run` prints a diff and changes no file; without `--dry-run` it names the backup it made, and the tool still starts cleanly afterwards
+- [ ] Claude Code with the integration on: a prompt makes a lease appear in `keepy-uppy sessions`; when it stops to wait, the lease drops to about two minutes; `/exit` ends it at once
+- [ ] Claude Code waiting on a **permission** prompt does not shorten the lease
+- [ ] Codex CLI: the same for prompt and stop, after approving its hooks if it asks — **the event names were not checked against Codex's documentation**
+- [ ] Antigravity (`agy`): the same — **`Stop`, and the `{}` reply, were not checked against its documentation**
+- [ ] Settings → Triggers → Agent Integrations shows the same state as `keepy-uppy integrate status`, and Enable then Remove leaves the settings file as it was
+- [ ] `keepy-uppy off --all` while an agent works: its next tool call starts a new lease. After an *overheating* stop, it does not until the cooldown has passed
+
 **Wake modes (`on`'s second axis):**
 
 Only the first item here is checkable from a test suite; the rest are the

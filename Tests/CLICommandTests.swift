@@ -453,6 +453,66 @@ final class CLIRunParsingTests: XCTestCase {
     }
 }
 
+final class CLIHookParsingTests: XCTestCase {
+    private func assertRefused(_ line: String, naming needle: String,
+                               file: StaticString = #filePath, at: UInt = #line) {
+        guard case .failure(let error) = parseCLIArguments(line.split(separator: " ").map(String.init)) else {
+            return XCTFail("'\(line)' must be refused", file: file, line: at)
+        }
+        XCTAssertTrue(error.message.contains(needle), error.message, file: file, line: at)
+    }
+
+    private func parse(_ line: String) -> Result<CLICommand, CLIParseError> {
+        parseCLIArguments(line.split(separator: " ").map(String.init))
+    }
+
+    func testEachEventAndItsDefaults() {
+        XCTAssertEqual(parse("hook active --tool x --key k"), .success(.hook(
+            HookRequest(event: .active(ttl: 900), tool: "x", key: "k", notify: false))))
+        XCTAssertEqual(parse("hook active --ttl 1h --key k --tool x"), .success(.hook(
+            HookRequest(event: .active(ttl: 3600), tool: "x", key: "k", notify: false))))
+        XCTAssertEqual(parse("hook idle --tool x --key k --notify"), .success(.hook(
+            HookRequest(event: .idle(grace: 120), tool: "x", key: "k", notify: true))))
+        XCTAssertEqual(parse("hook idle --tool x --key k --grace 30s"), .success(.hook(
+            HookRequest(event: .idle(grace: 30), tool: "x", key: "k", notify: false))))
+        XCTAssertEqual(parse("hook end --tool x --key @stdin --notify"), .success(.hook(
+            HookRequest(event: .end, tool: "x", key: "@stdin", notify: true))))
+    }
+
+    func testAHookThatWouldNotDoWhatItSaysIsRefused() {
+        assertRefused("hook", naming: "active, idle or end")
+        assertRefused("hook busy --tool x --key k", naming: "active, idle or end")
+        assertRefused("hook active --tool x", naming: "--key")
+        assertRefused("hook active --key k", naming: "--tool")
+        assertRefused("hook active --tool x --key k --grace 2m", naming: "--grace")
+        assertRefused("hook active --tool x --key k --notify", naming: "--notify")
+        assertRefused("hook idle --tool x --key k --ttl 2m", naming: "--ttl")
+        assertRefused("hook end --tool x --key k --grace 2m", naming: "--grace")
+        for duration in ["0m", "-5m", "nanm", "infm", "9h"] {
+            assertRefused("hook active --tool x --key k --ttl \(duration)", naming: duration)
+        }
+    }
+
+    func testIntegrate() {
+        XCTAssertEqual(parse("integrate status"), .success(.integrate(.status, tool: nil, dryRun: false)))
+        XCTAssertEqual(parse("integrate install --tool claude-code --dry-run"),
+                       .success(.integrate(.install, tool: .claudeCode, dryRun: true)))
+        XCTAssertEqual(parse("integrate remove --tool claude"),
+                       .success(.integrate(.remove, tool: .claudeCode, dryRun: false)))
+        assertRefused("integrate", naming: "status, install or remove")
+        assertRefused("integrate uninstall", naming: "status, install or remove")
+        assertRefused("integrate install --tool emacs", naming: "emacs")
+        assertRefused("integrate install claude", naming: "claude")
+        assertRefused("integrate status --dry-run", naming: "--dry-run")
+    }
+
+    func testNeitherNeedsTheAppBundle() {
+        XCTAssertNil(CLIBundleGuard.appBundleVerb(.hook(
+            HookRequest(event: .end, tool: "x", key: "k", notify: false))))
+        XCTAssertNil(CLIBundleGuard.appBundleVerb(.integrate(.status, tool: nil, dryRun: false)))
+    }
+}
+
 /// The wake-mode axis of `on` (spec §1, plan 4): *when* a session ends and
 /// *how* it keeps the Mac awake are orthogonal, and the CLI is where a user
 /// first gets to choose the second one.

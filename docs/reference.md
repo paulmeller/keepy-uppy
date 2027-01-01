@@ -31,6 +31,7 @@ keepy-uppy off --all                         # stop everything
 keepy-uppy mode --session <id>               # change a running session, see below
 keepy-uppy status --json                     # {"keepingAwake": true}
 keepy-uppy sessions
+keepy-uppy integrate install                 # follow your AI coding agents, see below
 ```
 
 Every `--while-…` session lasts exactly as long as the thing it names, and two
@@ -125,6 +126,61 @@ you: `KEEPY_UPPY_EXIT_CODE` and `KEEPY_UPPY_DURATION_SECONDS` for the script,
 `exitCode` and `durationSeconds` in the webhook's JSON. `KEEPY_UPPY_TOOL` is the
 command's name. Without the flag the session is still announced like any other,
 a few seconds later, with the exit code and duration left empty.
+
+### AI coding agents
+
+```sh
+keepy-uppy integrate status                  # which tools are here, and which are set up
+keepy-uppy integrate install --dry-run       # show the change without making it
+keepy-uppy integrate install                 # every tool found, or name one with --tool
+keepy-uppy integrate remove --tool codex
+```
+
+`--while-process claude` keeps this Mac awake for as long as Claude Code is
+*open*, which includes all night at an empty prompt. The integration follows
+what the agent is *doing*: awake, lid closed included, while it works, and free
+to sleep about two minutes after it stops to wait for you. If you also have a
+trigger for the same tool's process, that one still holds the Mac for as long as
+the tool is open; remove it if you want only this.
+
+It works by adding hooks to the tool's own settings file — the same thing as
+**Settings → Triggers → Agent Integrations**, which has an Enable and a Remove
+button for each:
+
+| `--tool` | File | Working | Waiting | Over |
+|---|---|---|---|---|
+| `claude-code` | `~/.claude/settings.json` | `UserPromptSubmit`, `PreToolUse` | `Stop`, `Notification` (idle only) | `SessionEnd` |
+| `codex` | `~/.codex/hooks.json` | `UserPromptSubmit`, `PreToolUse` | `Stop` | *(expires)* |
+| `agy` | `~/.gemini/config/hooks.json` | `PreInvocation` | `Stop` | *(expires)* |
+
+Your own hooks aren't touched, in either direction. An existing file is copied
+to `<name>.keepy-uppy-backup-<date>` before every change, and one that isn't
+plain JSON is left alone, with the reason. Key order is kept; the file is
+re-indented. Codex may ask you to approve new hooks before it runs them.
+`CLAUDE_CONFIG_DIR` and `CODEX_HOME` are honoured, but the app can't see
+variables set in your shell, so use the command if you rely on either.
+
+The hooks call this, and so can any other tool's:
+
+```sh
+keepy-uppy hook active --tool mytool --key "$ID"              # working: awake for 15m more
+keepy-uppy hook active --tool mytool --key "$ID" --ttl 1h
+keepy-uppy hook idle   --tool mytool --key "$ID" --grace 5m   # waiting: 2m unless you say
+keepy-uppy hook end    --tool mytool --key "$ID" --notify     # over: stop now, and say so
+```
+
+`--key` tells one conversation from another. `--key @stdin` takes it from the
+`session_id` in the JSON these tools pipe to their hooks. `--notify`, on `idle`
+and `end`, fires your script and webhook at that moment; without it a session
+that ends is announced like any other, a few seconds later.
+
+What is held is a lease, so a crashed agent can't keep this Mac awake: with
+nobody renewing it, it's gone in 15 minutes. **The same is true of a single tool
+call that runs for longer than that**, since nothing fires while it runs. For
+those, start the long command with `keepy-uppy run`, or use a longer `--ttl`.
+`keepy-uppy off` ends an agent's session like any other, and the agent's next
+tool call starts a new one. A safety stop is different: hooks wait out the
+cooldown, as triggers do.
 
 ### Changing your mind, without restarting the session
 
