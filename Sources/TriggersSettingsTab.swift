@@ -37,6 +37,8 @@ struct TriggersSettingsTab: View {
                     .padding(.bottom, 8)
             }
 
+            smartPresets
+
             Divider()
 
             // The classic macOS list-editing footer: add and remove live
@@ -180,6 +182,37 @@ struct TriggersSettingsTab: View {
         setScriptPath(url.path)
     }
 
+    /// One click per common rule. A preset the list already covers stays
+    /// visible but disabled, so a second click cannot add a duplicate.
+    private var smartPresets: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(smartPresetsTitle)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: 8)],
+                      alignment: .leading, spacing: 6) {
+                ForEach(SmartTriggerPreset.allCases) { preset in
+                    let isAdded = preset.isCovered(by: rules)
+                    Button {
+                        let rule = preset.makeRule()
+                        rules.append(rule)
+                        TriggerStore.save(rules)
+                        selection = rule.id
+                    } label: {
+                        Label(preset.title, systemImage: isAdded ? "checkmark" : "plus")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(isAdded)
+                    .help(isAdded ? "Already in your triggers" : preset.detail)
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+    }
+
     private var emptyState: some View {
         VStack(spacing: 8) {
             Image(systemName: "bolt.slash")
@@ -187,7 +220,7 @@ struct TriggersSettingsTab: View {
                 .foregroundStyle(.tertiary)
             Text("No Triggers")
                 .font(.title3.weight(.semibold))
-            Text("Triggers start a session for you — when an app launches or comes to the front, a display is plugged in, power is connected, the battery is charged, a volume is mounted, this Mac joins a network, a VPN connects, a USB device is attached, or a process (like a coding-assistant CLI) is running.")
+            Text("Triggers start a session for you — when an app launches or comes to the front, a display is plugged in, power is connected, the battery is charged, a volume is mounted, this Mac joins a network, a VPN connects, a USB device is attached, someone connects over SSH, the network or disks are busy, or a process (like a coding-assistant CLI) is running.")
                 .settingsFootnote()
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 320)
@@ -336,6 +369,8 @@ private struct AddTriggerSheet: View {
     }()
     @State private var usbDeviceText = ""
     @State private var batteryChargedThreshold = BatteryState.defaultChargedThreshold
+    @State private var networkRateText = String(ThroughputThreshold.defaultNetworkKBps)
+    @State private var diskRateText = String(ThroughputThreshold.defaultDiskMBps)
     /// The schedule being built. Seeded with the weekday nine-to-six the
     /// picker's own label promises, so the sheet opens on a rule that is
     /// already valid rather than one whose Add button is disabled until a day
@@ -651,6 +686,21 @@ private struct AddTriggerSheet: View {
                         .settingsFootnote()
                 }
 
+                if inputField == .networkRate {
+                    rateField($networkRateText, unit: "KB/s",
+                              range: ThroughputThreshold.networkKBps, note: networkBusyTriggerNote)
+                }
+
+                if inputField == .diskRate {
+                    rateField($diskRateText, unit: "MB/s",
+                              range: ThroughputThreshold.diskMBps, note: diskBusyTriggerNote)
+                }
+
+                if conditionKind == .sshSessionActive {
+                    Text(sshDetectionLimitationNote)
+                        .settingsFootnote()
+                }
+
                 // The VPN condition has no field to fill in, so this footnote is
                 // the only place its one limitation can be said at the moment the
                 // rule is being written. A rule that looks correct and never
@@ -751,7 +801,34 @@ private struct AddTriggerSheet: View {
     /// is one: a new condition must *state* which field it wants. A chain of
     /// equality tests answers "none" on its author's behalf, silently, and the
     /// result is a sheet whose Add button is enabled with nothing filled in.
-    private enum InputField { case app, process, volume, subnet, usbDevice, schedule, batteryCharged, none }
+    private enum InputField {
+        case app, process, volume, subnet, usbDevice, schedule, batteryCharged
+        case networkRate, diskRate, none
+    }
+
+    /// A text field rather than a number one: SwiftUI's numeric field commits
+    /// only when it loses focus, and clicking Add does not take the focus, so
+    /// the rule could be saved with the number before the one on screen.
+    @ViewBuilder
+    private func rateField(_ text: Binding<String>, unit: String,
+                           range: ClosedRange<Int>, note: String) -> some View {
+        LabeledContent("At least") {
+            HStack {
+                TextField("", text: text)
+                    .textFieldStyle(.roundedBorder)
+                    .multilineTextAlignment(.trailing)
+                    .frame(width: 100)
+                Text(unit)
+            }
+        }
+        Text(note)
+            .settingsFootnote()
+        if let problem = TriggerCondition.throughputProblem(text.wrappedValue, range: range, unit: unit) {
+            Label(problem, systemImage: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+                .font(.callout)
+        }
+    }
 
     /// One letter per day, from the calendar rather than a literal, so a
     /// non-English Mac gets its own initials. `veryShortWeekdaySymbols` is
@@ -809,7 +886,9 @@ private struct AddTriggerSheet: View {
         case .batteryCharged: return .batteryCharged
         // `.vpnActive` names no tunnel — see `VPNObserving` — so there is
         // nothing to fill in, exactly like the display and power conditions.
-        case .externalDisplayConnected, .acPowerConnected, .vpnActive: return .none
+        case .externalDisplayConnected, .acPowerConnected, .vpnActive, .sshSessionActive: return .none
+        case .networkBusy: return .networkRate
+        case .diskBusy: return .diskRate
         }
     }
 
@@ -827,7 +906,14 @@ private struct AddTriggerSheet: View {
             return TriggerSchedule.problem(dayMask: scheduleDayMask,
                                            startMinute: scheduleStart,
                                            endMinute: scheduleEnd) == nil
-        case .externalDisplayConnected, .acPowerConnected, .batteryCharged, .vpnActive: return true
+        case .networkBusy:
+            return !networkRateText.isEmpty && TriggerCondition.throughputProblem(
+                networkRateText, range: ThroughputThreshold.networkKBps, unit: "KB/s") == nil
+        case .diskBusy:
+            return !diskRateText.isEmpty && TriggerCondition.throughputProblem(
+                diskRateText, range: ThroughputThreshold.diskMBps, unit: "MB/s") == nil
+        case .externalDisplayConnected, .acPowerConnected, .batteryCharged, .vpnActive,
+             .sshSessionActive: return true
         }
     }
 
@@ -853,6 +939,14 @@ private struct AddTriggerSheet: View {
             return .onSchedule(TriggerSchedule(dayMask: scheduleDayMask,
                                                startMinute: scheduleStart,
                                                endMinute: scheduleEnd))
+        case .sshSessionActive: return .sshSessionActive
+        // Add is disabled unless the text parses, so a default is never saved
+        // in place of what was typed; it only stands in while the field is
+        // half-typed.
+        case .networkBusy:
+            return .networkBusy(minKBps: Int(networkRateText) ?? ThroughputThreshold.defaultNetworkKBps)
+        case .diskBusy:
+            return .diskBusy(minMBps: Int(diskRateText) ?? ThroughputThreshold.defaultDiskMBps)
         }
     }
 

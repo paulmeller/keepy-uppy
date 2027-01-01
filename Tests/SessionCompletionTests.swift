@@ -249,6 +249,10 @@ final class SessionCompletionTests: XCTestCase {
                        "while-volume-mounted:Backup")
         XCTAssertEqual(SessionKind.whileOnSubnet(cidr: "192.168.1.0/24").wireDescription,
                        "while-on-subnet:192.168.1.0/24")
+        XCTAssertEqual(SessionKind.whileSSHActive.wireDescription, "while-ssh-active")
+        XCTAssertEqual(SessionKind.whileNetworkBusy(minKBps: 1_500).wireDescription,
+                       "while-network-busy:1500")
+        XCTAssertEqual(SessionKind.whileDiskBusy(minMBps: 5).wireDescription, "while-disk-busy:5")
     }
 
     /// Every kind must have a name, and no two may share one — otherwise a
@@ -261,6 +265,7 @@ final class SessionCompletionTests: XCTestCase {
             .whileBatteryCharged(minimumPercentage: 100),
             .whileCPUBusy(threshold: 0.5), .whileProcessRunning(processName: "b"),
             .whileVolumeMounted(name: "c"), .whileOnSubnet(cidr: "192.168.1.0/24"),
+            .whileSSHActive, .whileNetworkBusy(minKBps: 500), .whileDiskBusy(minMBps: 5),
         ]
         let names = all.map(\.wireDescription)
         XCTAssertEqual(Set(names).count, all.count)

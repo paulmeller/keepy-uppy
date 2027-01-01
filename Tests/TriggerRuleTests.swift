@@ -95,6 +95,11 @@ final class TriggerRuleTests: XCTestCase {
         }
     }
 
+    struct FakeSSHSession: SSHSessionObserving {
+        let reading: ConditionReading
+        func hasIncomingSession() -> ConditionReading { reading }
+    }
+
     /// `effect` is an `Optional` with no default value of its own rather than
     /// `= TriggerEffect.default(for: ...)`, which Swift cannot express anyway
     /// (a default argument cannot read another argument) — and the shape is the
@@ -126,6 +131,9 @@ final class TriggerRuleTests: XCTestCase {
                       usbDevice: FakeUSBDevice = FakeUSBDevice(),
                       acPower: ConditionReading = .absent,
                       battery: BatteryState = BatteryState(percentage: 50, source: .battery, isCharged: false),
+                      ssh: ConditionReading = .absent,
+                      networkRate: ThroughputReading = .rate(bytesPerSecond: 0),
+                      diskRate: ThroughputReading = .rate(bytesPerSecond: 0),
                       now: Date? = nil) -> [TriggerRule] {
         triggersToFire(rules, activeSessions: activeSessions,
                        // No trigger condition consults the CPU sample, so this
@@ -136,7 +144,10 @@ final class TriggerRuleTests: XCTestCase {
                                               mountedVolume: volume, networkAddress: network,
                                               vpn: vpn, usbDevice: usbDevice,
                                               acPower: acPower, battery: battery,
-                                              cpuBusy: .undetermined),
+                                              cpuBusy: .undetermined,
+                                              sshSession: FakeSSHSession(reading: ssh),
+                                              networkThroughput: networkRate,
+                                              diskThroughput: diskRate),
                        // Inside the sample window by default, so a caller that
                        // does not care about the clock still gets a
                        // `.onSchedule` rule that behaves like the others.
@@ -364,6 +375,58 @@ final class TriggerRuleTests: XCTestCase {
                        .whileUSBDevicePresent(vendorID: 0x05ac, productID: 0x024f))
     }
 
+    // MARK: - SSH, network and disk activity
+
+    func testSSHSessionActiveFiresOnlyOnAConfidentLogin() {
+        let r = rule(.sshSessionActive)
+        XCTAssertEqual(fire([r], ssh: .present).map(\.id), [r.id])
+        XCTAssertTrue(fire([r], ssh: .absent).isEmpty)
+        XCTAssertTrue(fire([r], ssh: .undetermined).isEmpty)
+    }
+
+    /// The units, at the boundary: KB is 1000 bytes and "at least" includes the
+    /// number itself.
+    func testNetworkBusyFiresFromItsThresholdUp() {
+        let r = rule(.networkBusy(minKBps: 500))
+        XCTAssertEqual(fire([r], networkRate: .rate(bytesPerSecond: 500_000)).map(\.id), [r.id])
+        XCTAssertTrue(fire([r], networkRate: .rate(bytesPerSecond: 499_999)).isEmpty)
+        XCTAssertTrue(fire([r], networkRate: .undetermined).isEmpty)
+        XCTAssertTrue(fire([r], diskRate: .rate(bytesPerSecond: 1e12)).isEmpty,
+                      "disk traffic must not fire a network rule")
+    }
+
+    func testDiskBusyFiresFromItsThresholdUp() {
+        let r = rule(.diskBusy(minMBps: 5))
+        XCTAssertEqual(fire([r], diskRate: .rate(bytesPerSecond: 5_000_000)).map(\.id), [r.id])
+        XCTAssertTrue(fire([r], diskRate: .rate(bytesPerSecond: 4_999_999)).isEmpty)
+        XCTAssertTrue(fire([r], diskRate: .undetermined).isEmpty)
+        XCTAssertTrue(fire([r], networkRate: .rate(bytesPerSecond: 1e12)).isEmpty,
+                      "network traffic must not fire a disk rule")
+    }
+
+    func testTheActivityConditionsBindAndCarryTheirThreshold() {
+        let now = Date()
+        XCTAssertEqual(sessionKind(firing: rule(.sshSessionActive, kind: .fourHours), now: now),
+                       .whileSSHActive)
+        XCTAssertEqual(sessionKind(firing: rule(.networkBusy(minKBps: 750), kind: .fourHours), now: now),
+                       .whileNetworkBusy(minKBps: 750))
+        XCTAssertEqual(sessionKind(firing: rule(.diskBusy(minMBps: 12), kind: .fourHours), now: now),
+                       .whileDiskBusy(minMBps: 12))
+    }
+
+    func testARateOutsideItsRangeIsRejectedWithASentence() {
+        let range = ThroughputThreshold.networkKBps
+        for good in ["10", "500", "1000000"] {
+            XCTAssertNil(TriggerCondition.throughputProblem(good, range: range, unit: "KB/s"), good)
+        }
+        XCTAssertNil(TriggerCondition.throughputProblem("", range: range, unit: "KB/s"),
+                     "an empty field is incomplete, not wrong")
+        for bad in ["9", "1000001", "-5", "1.5", "fast"] {
+            let problem = TriggerCondition.throughputProblem(bad, range: range, unit: "KB/s")
+            XCTAssertTrue(problem?.contains("KB/s") ?? false, "\(bad): \(problem ?? "nil")")
+        }
+    }
+
     // MARK: - USB identifier validation
 
     func testAValidDevicePairHasNoProblem() {
@@ -574,7 +637,10 @@ final class TriggerRuleTests: XCTestCase {
                     // No trigger condition consults the CPU sample today;
                     // `.busy(fraction: 1)` is that reading's analogue of
                     // `.present` for the day one does.
-                    cpuBusy: .busy(fraction: 1))
+                    cpuBusy: .busy(fraction: 1),
+                    sshSession: FakeSSHSession(reading: .present),
+                    networkThroughput: .rate(bytesPerSecond: .greatestFiniteMagnitude),
+                    diskThroughput: .rate(bytesPerSecond: .greatestFiniteMagnitude))
     }
 
     /// The same bundle with every observation failed.
@@ -589,7 +655,10 @@ final class TriggerRuleTests: XCTestCase {
                     usbDevice: FakeUSBDevice(reading: .undetermined),
                     acPower: .undetermined,
                     battery: BatteryState(percentage: nil, source: .unknown, isCharged: false),
-                    cpuBusy: .undetermined)
+                    cpuBusy: .undetermined,
+                    sshSession: FakeSSHSession(reading: .undetermined),
+                    networkThroughput: .undetermined,
+                    diskThroughput: .undetermined)
     }
 
     /// A condition whose firing arm cannot fire is a trigger that ships dead:

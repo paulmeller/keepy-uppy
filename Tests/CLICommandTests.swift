@@ -113,7 +113,9 @@ final class CLICommandParsingTests: XCTestCase {
                      ["--while-display", "--while-ac-power"],
                      ["--while-display", "--while-display"],
                      ["--while-vpn", "--while-subnet", "192.168.1.0/24"],
-                     ["--while-vpn", "--while-vpn"]] {
+                     ["--while-vpn", "--while-vpn"],
+                     ["--while-ssh", "--while-network-busy", "500"],
+                     ["--while-network-busy", "500", "--while-disk-busy", "5"]] {
             guard case .failure = parseCLIArguments(["on"] + args) else {
                 return XCTFail("'on \(args.joined(separator: " "))' must be refused — one end condition")
             }
@@ -703,6 +705,7 @@ final class CLISessionKindReachabilityTests: XCTestCase {
             ["--while-volume", "Backup"], ["--while-subnet", "192.168.1.0/24"],
             ["--while-vpn"], ["--while-usb", "05ac:024f"],
             ["--while-schedule", "weekdays 09:00-18:00"],
+            ["--while-ssh"], ["--while-network-busy", "500"], ["--while-disk-busy", "5"],
         ]
         let reachable = Set(invocations.compactMap { flags -> SessionKind.Family? in
             guard case .success(.on(let kind, _, _)) = parseCLIArguments(["on"] + flags) else { return nil }
@@ -796,6 +799,48 @@ final class CLISessionKindReachabilityTests: XCTestCase {
         }
     }
 
+    func testWhileSSHTakesNoValue() {
+        guard case .success(.on(let kind, _, let power)) =
+                parseCLIArguments(["on", "--while-ssh", "--keep-display-awake"]) else {
+            return XCTFail("expected .on")
+        }
+        XCTAssertEqual(kind, .whileSSHActive)
+        XCTAssertEqual(power.wakeMode, .systemAndDisplay)
+    }
+
+    func testThroughputRatesAcceptBothEndsOfTheirRange() {
+        for (flag, value, expected) in [
+            ("--while-network-busy", "10", SessionKind.whileNetworkBusy(minKBps: 10)),
+            ("--while-network-busy", "1000000", .whileNetworkBusy(minKBps: 1_000_000)),
+            ("--while-disk-busy", "1", .whileDiskBusy(minMBps: 1)),
+            ("--while-disk-busy", "10000", .whileDiskBusy(minMBps: 10_000)),
+        ] {
+            guard case .success(.on(let kind, _, _)) = parseCLIArguments(["on", flag, value]) else {
+                return XCTFail("'\(flag) \(value)' must be accepted")
+            }
+            XCTAssertEqual(kind, expected)
+        }
+    }
+
+    /// The two flags use different units, so a refusal has to name its own.
+    func testThroughputRatesOutsideTheirRangeAreRefusedWithTheUnit() {
+        for (flag, unit, values) in [
+            ("--while-network-busy", "KB/s", ["9", "1000001", "1.5", "-5", "fast", "500KB"]),
+            ("--while-disk-busy", "MB/s", ["0", "10001", "0.5", "-5", "fast"]),
+        ] {
+            for bad in values {
+                guard case .failure(let error) = parseCLIArguments(["on", flag, bad]) else {
+                    return XCTFail("'\(flag) \(bad)' must be refused")
+                }
+                XCTAssertTrue(error.message.contains(bad), error.message)
+                // A leading hyphen is refused earlier, as a flag-shaped value.
+                if !bad.hasPrefix("-") {
+                    XCTAssertTrue(error.message.contains(unit), error.message)
+                }
+            }
+        }
+    }
+
     func testCPUBusyThresholdIsParsedAsAPercentage() {
         guard case .success(.on(let kind, _, _)) = parseCLIArguments(["on", "--while-cpu-busy", "30"]) else {
             return XCTFail("expected a session kind")
@@ -847,7 +892,8 @@ final class CLISessionKindReachabilityTests: XCTestCase {
 /// once.
 final class CLIOnTokenisingTests: XCTestCase {
     private let valueTakingOptions = ["--for", "--until", "--while-app", "--while-process",
-                                      "--while-cpu-busy"]
+                                      "--while-cpu-busy", "--while-network-busy",
+                                      "--while-disk-busy"]
 
     /// The bug in its original shape: `on --while-app --display-may-sleep`
     /// started a session watching a bundle id of "--display-may-sleep" *and*
@@ -1060,7 +1106,8 @@ final class CLIRejectionMessageTests: XCTestCase {
         // about, one level up.
         for flag in ["--for", "--until", "--while-app", "--while-process",
                      "--while-display", "--while-ac-power", "--while-cpu-busy",
-                     "--while-volume", "--while-subnet", "--while-vpn", "--while-usb"]
+                     "--while-volume", "--while-subnet", "--while-vpn", "--while-usb",
+                     "--while-ssh", "--while-network-busy", "--while-disk-busy"]
                     + WakeMode.selectingFlags {
             XCTAssertTrue(message.contains(flag), "'on''s usage line does not mention \(flag): \(message)")
         }

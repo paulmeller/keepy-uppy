@@ -291,6 +291,10 @@ final class SessionKindEvaluationTests: XCTestCase {
         XCTAssertFalse(SessionKind.whileVPNActive.isDaemonEvaluable)
         // And again: only the agent enumerates the USB tree.
         XCTAssertFalse(SessionKind.whileUSBDevicePresent(vendorID: 0x05ac, productID: 0x024f).isDaemonEvaluable)
+        // And the logins, and the byte counters.
+        XCTAssertFalse(SessionKind.whileSSHActive.isDaemonEvaluable)
+        XCTAssertFalse(SessionKind.whileNetworkBusy(minKBps: 500).isDaemonEvaluable)
+        XCTAssertFalse(SessionKind.whileDiskBusy(minMBps: 5).isDaemonEvaluable)
     }
 
     /// `.whileProcessRunning` was added to `SessionKind` and to
@@ -309,6 +313,7 @@ final class SessionKindEvaluationTests: XCTestCase {
             .whileVPNActive, .whileUSBDevicePresent(vendorID: 0x05ac, productID: 0x024f),
             .whileOnSchedule(TriggerSchedule(dayMask: TriggerSchedule.weekdays,
                                              startMinute: 9 * 60, endMinute: 18 * 60)),
+            .whileSSHActive, .whileNetworkBusy(minKBps: 500), .whileDiskBusy(minMBps: 5),
         ]
         for kind in allKinds {
             let daemonCanEvaluateItAlone: Bool
@@ -318,7 +323,8 @@ final class SessionKindEvaluationTests: XCTestCase {
             case .whileOnACPower, .whileBatteryCharged:
                 daemonCanEvaluateItAlone = true   // the daemon reads IOKit power itself
             case .whileAppRunning, .whileExternalDisplay, .whileCPUBusy, .whileProcessRunning,
-                 .whileVolumeMounted, .whileOnSubnet, .whileVPNActive, .whileUSBDevicePresent:
+                 .whileVolumeMounted, .whileOnSubnet, .whileVPNActive, .whileUSBDevicePresent,
+                 .whileSSHActive, .whileNetworkBusy, .whileDiskBusy:
                 daemonCanEvaluateItAlone = false  // needs the agent's observers
             case .whileOnSchedule:
                 // The one kind here the daemon *could* answer alone — a clock is
@@ -331,6 +337,6 @@ final class SessionKindEvaluationTests: XCTestCase {
             }
             XCTAssertEqual(kind.isDaemonEvaluable, daemonCanEvaluateItAlone, "\(kind)")
         }
-        XCTAssertEqual(allKinds.count, 15, "a case was added to SessionKind but not to allKinds")
+        XCTAssertEqual(allKinds.count, 18, "a case was added to SessionKind but not to allKinds")
     }
 }

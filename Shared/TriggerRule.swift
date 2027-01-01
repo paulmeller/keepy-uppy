@@ -55,6 +55,15 @@ enum TriggerCondition: Codable, Equatable {
     /// fail to be read, so this one is a pure function of `ObserverSet.now` and
     /// is the reason that field exists.
     case onSchedule(TriggerSchedule)
+    /// Somebody is logged in to this Mac over SSH. Binds its session's
+    /// lifetime. See `SSHSessionObserving` for what it cannot see.
+    case sshSessionActive
+    /// Network traffic, in and out together, is at least this many KB/s. Binds
+    /// its session's lifetime, with two minutes of quiet before it ends.
+    case networkBusy(minKBps: Int)
+    /// Disk traffic, reads and writes together, is at least this many MB/s.
+    /// Binds its session's lifetime the same way.
+    case diskBusy(minMBps: Int)
 
     /// Why a `.processRunning` name can never match anything, or `nil` if it
     /// can. Lives here rather than inside the Add-trigger sheet so it is
@@ -115,6 +124,14 @@ enum TriggerCondition: Codable, Equatable {
         return "Enter a vendor and product ID in hexadecimal, like 05ac:024f — "
             + "anything else can never match. Use the “Attached…” menu to fill this in from a device that is plugged in."
     }
+
+    /// Why a typed transfer rate cannot be used, or `nil` if it can. The empty
+    /// field is `nil`, as in the three above.
+    static func throughputProblem(_ text: String, range: ClosedRange<Int>, unit: String) -> String? {
+        guard !text.isEmpty else { return nil }
+        if let value = Int(text), range.contains(value) { return nil }
+        return "Enter a whole number of \(unit) from \(range.lowerBound) to \(range.upperBound)."
+    }
 }
 
 /// The *kind* of a `TriggerCondition`, without its associated value.
@@ -140,6 +157,7 @@ enum TriggerConditionKind: String, CaseIterable, Identifiable {
     case appLaunched, externalDisplayConnected, acPowerConnected, batteryCharged, processRunning
     case appFrontmost, volumeMounted, onSubnet, vpnActive, usbDevicePresent
     case onSchedule
+    case sshSessionActive, networkBusy, diskBusy
 
     var id: String { rawValue }
 
@@ -208,12 +226,18 @@ enum TriggerConditionKind: String, CaseIterable, Identifiable {
     ///   down to save battery" from "left". A lifetime bound on that would end
     ///   sessions for reasons a user experiences as random. A USB cable is
     ///   either in or out.
+    /// * `.sshSessionActive` — **yes.** "Don't sleep while I'm logged in" is
+    ///   the request, and a login is open or it is not.
+    /// * `.networkBusy`, `.diskBusy` — **yes**, and they are the two here that
+    ///   *do* flicker. What makes binding right anyway is that they do not go
+    ///   through the two-negatives debounce: like `.whileCPUBusy`, they end
+    ///   only after two unbroken minutes of quiet.
     var bindsSessionLifetime: Bool {
         switch self {
         case .appLaunched, .externalDisplayConnected, .acPowerConnected, .batteryCharged,
              .appFrontmost: return false
         case .processRunning, .volumeMounted, .onSubnet, .vpnActive, .usbDevicePresent,
-             .onSchedule: return true
+             .onSchedule, .sshSessionActive, .networkBusy, .diskBusy: return true
         }
     }
 
@@ -236,6 +260,9 @@ enum TriggerConditionKind: String, CaseIterable, Identifiable {
         case .onSchedule:
             return .onSchedule(TriggerSchedule(dayMask: TriggerSchedule.weekdays,
                                                startMinute: 9 * 60, endMinute: 18 * 60))
+        case .sshSessionActive: return .sshSessionActive
+        case .networkBusy: return .networkBusy(minKBps: ThroughputThreshold.defaultNetworkKBps)
+        case .diskBusy: return .diskBusy(minMBps: ThroughputThreshold.defaultDiskMBps)
         }
     }
 }
@@ -255,6 +282,9 @@ extension TriggerCondition {
         case .vpnActive: return .vpnActive
         case .usbDevicePresent: return .usbDevicePresent
         case .onSchedule: return .onSchedule
+        case .sshSessionActive: return .sshSessionActive
+        case .networkBusy: return .networkBusy
+        case .diskBusy: return .diskBusy
         }
     }
 
@@ -295,6 +325,12 @@ extension TriggerCondition {
             return .whileUSBDevicePresent(vendorID: vendorID, productID: productID)
         case .onSchedule(let schedule):
             return .whileOnSchedule(schedule)
+        case .sshSessionActive:
+            return .whileSSHActive
+        case .networkBusy(let minKBps):
+            return .whileNetworkBusy(minKBps: minKBps)
+        case .diskBusy(let minMBps):
+            return .whileDiskBusy(minMBps: minMBps)
         }
     }
 
@@ -356,6 +392,12 @@ extension TriggerCondition {
             return .whileUSBDevicePresent(vendorID: vendorID, productID: productID)
         case .onSchedule(let schedule):
             return .whileOnSchedule(schedule)
+        case .sshSessionActive:
+            return .whileSSHActive
+        case .networkBusy(let minKBps):
+            return .whileNetworkBusy(minKBps: minKBps)
+        case .diskBusy(let minMBps):
+            return .whileDiskBusy(minMBps: minMBps)
         }
     }
 }
@@ -968,6 +1010,16 @@ func triggersToFire(
         case .usbDevicePresent(let vendorID, let productID):
             return observers.usbDevice.isPresent(vendorID: vendorID,
                                                  productID: productID).isConfidentlyPresent
+        case .sshSessionActive:
+            return observers.sshSession.hasIncomingSession().isConfidentlyPresent
+        case .networkBusy(let minKBps):
+            return observers.networkThroughput
+                .reading(atLeast: ThroughputThreshold.bytesPerSecond(kilobytes: minKBps))
+                .isConfidentlyPresent
+        case .diskBusy(let minMBps):
+            return observers.diskThroughput
+                .reading(atLeast: ThroughputThreshold.bytesPerSecond(megabytes: minMBps))
+                .isConfidentlyPresent
         case .onSchedule(let schedule):
             // No observer, and so no `.undetermined`: a clock cannot decline
             // to be read.

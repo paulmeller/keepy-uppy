@@ -116,16 +116,16 @@ keepy-uppy off                               # stop yours
 keepy-uppy status --json                     # {"keepingAwake": true}
 ```
 
-Ten `--while-…` conditions in all — a process, an app, a display, the charger,
-CPU load, a volume, a network, a VPN, a USB device, a recurring schedule — plus
-flags for *how* awake (the lid, the screen, attached disks) and a `mode` verb
+Fourteen `--while-…` conditions in all — a process, an app, a display, the
+charger, battery charge, CPU load, a volume, a network, a VPN, a USB device, a
+recurring schedule, an SSH login, network traffic, disk activity — plus flags for *how* awake (the lid, the screen, attached disks) and a `mode` verb
 that changes a running session without restarting it.
 
 **Settings → Triggers** turns any of those conditions into a standing rule, so
 the Mac starts keeping itself awake without you asking. **The menu bar** lists
 every live session and where each came from.
 
-→ **[Full reference](docs/reference.md)** — every flag, all ten conditions, and
+→ **[Full reference](docs/reference.md)** — every flag, all fourteen conditions, and
 the caveats that matter: which modes survive a lid close, what `--while-vpn`
 cannot see, and why network shares can't be covered.
 

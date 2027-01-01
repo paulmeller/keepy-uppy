@@ -60,6 +60,14 @@ enum SessionKind: Equatable, Codable {
     /// Identified by vendor and product ID rather than by name; see
     /// `USBDeviceID`.
     case whileUSBDevicePresent(vendorID: UInt16, productID: UInt16)
+    /// Ends when nobody is logged in over SSH any more. See
+    /// `SSHSessionObserving` for what counts as a login and what does not.
+    case whileSSHActive
+    /// Ends once network traffic has stayed under `minKBps` for two minutes.
+    /// `.whileCPUBusy`'s shape, with a threshold that is a whole number.
+    case whileNetworkBusy(minKBps: Int)
+    /// Ends once disk traffic has stayed under `minMBps` for two minutes.
+    case whileDiskBusy(minMBps: Int)
 
     /// A kind's identity without its associated value, so that `CaseIterable`
     /// guarantees are available to anything that has to cover every kind: the
@@ -98,6 +106,9 @@ enum SessionKind: Equatable, Codable {
         case whileVPNActive = "while-vpn-active"
         case whileUSBDevicePresent = "while-usb-device-present"
         case whileOnSchedule = "while-on-schedule"
+        case whileSSHActive = "while-ssh-active"
+        case whileNetworkBusy = "while-network-busy"
+        case whileDiskBusy = "while-disk-busy"
 
         /// A representative `SessionKind` of this family. Associated values are
         /// stand-ins chosen to be recognisable in a failure message, never
@@ -142,6 +153,11 @@ enum SessionKind: Equatable, Codable {
             case .whileOnSchedule:
                 return .whileOnSchedule(TriggerSchedule(dayMask: TriggerSchedule.weekdays,
                                                         startMinute: 9 * 60, endMinute: 18 * 60))
+            case .whileSSHActive: return .whileSSHActive
+            case .whileNetworkBusy:
+                return .whileNetworkBusy(minKBps: ThroughputThreshold.defaultNetworkKBps)
+            case .whileDiskBusy:
+                return .whileDiskBusy(minMBps: ThroughputThreshold.defaultDiskMBps)
             }
         }
     }
@@ -166,6 +182,9 @@ enum SessionKind: Equatable, Codable {
         case .whileVPNActive: return .whileVPNActive
         case .whileUSBDevicePresent: return .whileUSBDevicePresent
         case .whileOnSchedule: return .whileOnSchedule
+        case .whileSSHActive: return .whileSSHActive
+        case .whileNetworkBusy: return .whileNetworkBusy
+        case .whileDiskBusy: return .whileDiskBusy
         }
     }
 
@@ -177,7 +196,7 @@ enum SessionKind: Equatable, Codable {
             return true
         case .whileAppRunning, .whileExternalDisplay, .whileCPUBusy, .whileProcessRunning,
              .whileVolumeMounted, .whileOnSubnet, .whileVPNActive, .whileUSBDevicePresent,
-             .whileOnSchedule: return false
+             .whileOnSchedule, .whileSSHActive, .whileNetworkBusy, .whileDiskBusy: return false
         }
     }
 
@@ -229,11 +248,17 @@ enum SessionKind: Equatable, Codable {
             return "\(family.rawValue):\(schedule.dayMask)/\(schedule.startMinute)-\(schedule.endMinute)"
         case .whileBatteryCharged(let minimumPercentage):
             return "\(family.rawValue):\(minimumPercentage)"
+        // Whole numbers, unlike `.whileCPUBusy`'s `Double`, so they can go on
+        // the wire with nothing for a locale to vary.
+        case .whileNetworkBusy(let minKBps):
+            return "\(family.rawValue):\(minKBps)"
+        case .whileDiskBusy(let minMBps):
+            return "\(family.rawValue):\(minMBps)"
         // `.whileVPNActive` is here rather than above because it has no
         // associated value to put after the colon: the condition is "any VPN",
         // so there is nothing that identifies *which* tunnel was watched.
         case .indefinite, .duration, .untilTime, .lease, .whileExternalDisplay,
-             .whileOnACPower, .whileCPUBusy, .whileVPNActive:
+             .whileOnACPower, .whileCPUBusy, .whileVPNActive, .whileSSHActive:
             return family.rawValue
         }
     }
@@ -249,7 +274,7 @@ enum SessionKind: Equatable, Codable {
         case .indefinite, .whileAppRunning, .whileExternalDisplay,
              .whileOnACPower, .whileBatteryCharged, .whileCPUBusy, .whileProcessRunning,
              .whileVolumeMounted, .whileOnSubnet, .whileVPNActive, .whileUSBDevicePresent,
-             .whileOnSchedule:
+             .whileOnSchedule, .whileSSHActive, .whileNetworkBusy, .whileDiskBusy:
             return nil
         }
     }

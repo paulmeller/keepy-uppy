@@ -60,6 +60,12 @@ func remainingTimeText(for session: Session, now: Date) -> String {
         return "While a VPN is connected"
     case .whileUSBDevicePresent(let vendorID, let productID):
         return "While \(usbDeviceDisplayName(vendorID: vendorID, productID: productID)) is attached"
+    case .whileSSHActive:
+        return "While an SSH session is open"
+    case .whileNetworkBusy(let minKBps):
+        return "While network traffic is at least \(minKBps) KB/s"
+    case .whileDiskBusy(let minMBps):
+        return "While disk activity is at least \(minMBps) MB/s"
     }
 }
 
@@ -141,6 +147,9 @@ func triggerConditionKindLabel(_ kind: TriggerConditionKind) -> String {
     case .vpnActive: return "A VPN is connected"
     case .usbDevicePresent: return "A USB device is attached"
     case .onSchedule: return "A time of day comes round"
+    case .sshSessionActive: return "Someone is connected over SSH"
+    case .networkBusy: return "The network is busy"
+    case .diskBusy: return "The disks are busy"
     }
 }
 
@@ -196,6 +205,14 @@ let subnetCoversWiFiNote = "This is how you name a Wi-Fi network here. Networks 
 
 let vpnDetectionLimitationNote = "Detects VPNs macOS knows about — anything you set up in System Settings, and apps like Tailscale, Cloudflare WARP or your work VPN client. A tunnel started from the command line (wg-quick, openvpn, Tunnelblick) isn't visible to macOS as a VPN and won't be detected."
 
+/// The same kind of sentence as `vpnDetectionLimitationNote`, for the same
+/// reason: see `SSHSessionObserving` for what leaves no login record.
+let sshDetectionLimitationNote = "Detects logins that open a terminal, from any account on this Mac. A command sent over SSH without one (ssh mac make, scp, rsync, sftp) doesn't register as a login and won't be detected. For large copies, use “The network is busy”."
+
+let networkBusyTriggerNote = "Counts uploads and downloads together, across every network this Mac is on. Anything that reaches this rate counts, including a large web page, so set it above what you see while browsing. The session ends after 2 minutes below it."
+
+let diskBusyTriggerNote = "Counts reads and writes together, across every disk attached to this Mac. The session ends after 2 minutes below this rate."
+
 let batteryChargedTriggerNote = "Matches when this Mac is plugged in and either macOS reports the battery is fully charged or charge reaches the chosen percentage. If you use Optimized Battery Charging (which pauses at 80%), set this to 80%. A Mac that is asleep checks as soon as it wakes."
 
 /// **A trigger starts a session; it does not bind that session's lifetime to
@@ -210,8 +227,6 @@ let batteryChargedTriggerNote = "Matches when this Mac is plugged in and either 
 /// truth, because `sessionKind(firing:now:)` starts the bound kind and
 /// `sessionsToEnd` really does end it.
 ///
-/// `.processRunning`, `.volumeMounted`, `.onSubnet`, `.vpnActive` and
-/// `.usbDevicePresent` are the five such conditions today.
 /// Which ones say "while" is pinned against `bindsSessionLifetime` in
 /// `SessionDisplayTests`, not against a list of case names, so a ninth
 /// condition cannot pick the wrong voice quietly.
@@ -264,6 +279,9 @@ func triggerStartEventTitle(_ condition: TriggerCondition) -> String {
         return "When \(usbDeviceDisplayName(vendorID: vendorID, productID: productID)) is attached"
     case .onSchedule(let schedule):
         return "When \(schedule.describe()) comes round"
+    case .sshSessionActive: return "When someone connects over SSH"
+    case .networkBusy(let minKBps): return "When network traffic reaches \(minKBps) KB/s"
+    case .diskBusy(let minMBps): return "When disk activity reaches \(minMBps) MB/s"
     }
 }
 
@@ -300,6 +318,9 @@ func triggerWhileTitle(_ condition: TriggerCondition) -> String? {
         // `bindsSessionLifetime`. A condition that binds a lifetime and does
         // not say so is the drift that test exists to catch.
         return "While it's \(schedule.describe())"
+    case .sshSessionActive: return "While an SSH session is open"
+    case .networkBusy(let minKBps): return "While network traffic is at least \(minKBps) KB/s"
+    case .diskBusy(let minMBps): return "While disk activity is at least \(minMBps) MB/s"
     }
 }
 
@@ -354,6 +375,12 @@ func triggerBoundEffectSubtitle(_ condition: TriggerCondition) -> String? {
         return "Keeps this Mac awake until \(usbDeviceDisplayName(vendorID: vendorID, productID: productID)) is unplugged"
     case .onSchedule(let schedule):
         return "Keeps this Mac awake until \(schedule.describe()) ends"
+    case .sshSessionActive:
+        return "Keeps this Mac awake until the last SSH session closes"
+    case .networkBusy(let minKBps):
+        return "Keeps this Mac awake until traffic stays below \(minKBps) KB/s for 2 minutes"
+    case .diskBusy(let minMBps):
+        return "Keeps this Mac awake until disk activity stays below \(minMBps) MB/s for 2 minutes"
     }
 }
 
@@ -416,6 +443,13 @@ func triggerBindingFootnote(_ condition: TriggerCondition) -> String? {
         // still being filled in, where the window may not yet have a day ticked
         // and would otherwise render as a schedule that can never fire.
         return "Ends automatically when the window closes — no duration to pick."
+    case .sshSessionActive:
+        return "Ends automatically when the last SSH session closes — no duration to pick."
+    // Neither names its rate, because it is read while the field is being typed.
+    case .networkBusy:
+        return "Ends automatically after 2 quiet minutes on the network — no duration to pick."
+    case .diskBusy:
+        return "Ends automatically after 2 quiet minutes on the disks — no duration to pick."
     }
 }
 

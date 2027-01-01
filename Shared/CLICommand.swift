@@ -267,8 +267,8 @@ private struct ExclusiveChoice<Value> {
 /// what `SessionKind.Family` and the bijection test over it now catch; read
 /// `Family`'s doc comment before adding a tenth kind.
 ///
-/// Not all of them take a value: `--while-display`, `--while-ac-power` and
-/// `--while-vpn` name a condition with nothing to parameterise. That does not make them wake-mode
+/// Not all of them take a value: `--while-display`, `--while-ac-power`,
+/// `--while-vpn` and `--while-ssh` name a condition with nothing to parameterise. That does not make them wake-mode
 /// flags — those are `on`'s other, independent axis. They are end conditions,
 /// they share the `ExclusiveChoice` below, and `on --for 2h --while-display` is
 /// the same contradiction `on --for 2h --until 17:00` already is.
@@ -286,6 +286,9 @@ private enum OnOption: String, CaseIterable {
     case whileVPN = "--while-vpn"
     case whileUSB = "--while-usb"
     case whileSchedule = "--while-schedule"
+    case whileSSH = "--while-ssh"
+    case whileNetworkBusy = "--while-network-busy"
+    case whileDiskBusy = "--while-disk-busy"
 
     /// How this option reads in `onUsage`, value placeholder and all.
     ///
@@ -312,7 +315,9 @@ private enum OnOption: String, CaseIterable {
         // `--while-vpn` takes no value because the condition is "any VPN":
         // naming one would mean typing a network-service identifier, which is
         // not a thing anybody has seen. See `VPNObserving`.
-        case .whileDisplay, .whileACPower, .whileVPN: return rawValue
+        case .whileDisplay, .whileACPower, .whileVPN, .whileSSH: return rawValue
+        case .whileNetworkBusy: return "\(rawValue) <KB/s>"
+        case .whileDiskBusy: return "\(rawValue) <MB/s>"
         case .whileCPUBusy:
             return "\(rawValue) \(cpuBusyPercentageRange.lowerBound)-\(cpuBusyPercentageRange.upperBound)"
         case .whileBatteryCharged:
@@ -462,6 +467,18 @@ private func parseOn(_ args: [String], now: Date) -> Result<CLICommand, CLIParse
         case .whileCPUBusy:
             switch scanner.value(for: token).flatMap(parseCPUBusyPercentage) {
             case .success(let threshold): kind = .whileCPUBusy(threshold: threshold)
+            case .failure(let error): return .failure(error)
+            }
+        case .whileSSH:
+            kind = .whileSSHActive
+        case .whileNetworkBusy:
+            switch scanner.value(for: token).flatMap(parseNetworkRate) {
+            case .success(let minKBps): kind = .whileNetworkBusy(minKBps: minKBps)
+            case .failure(let error): return .failure(error)
+            }
+        case .whileDiskBusy:
+            switch scanner.value(for: token).flatMap(parseDiskRate) {
+            case .success(let minMBps): kind = .whileDiskBusy(minMBps: minMBps)
             case .failure(let error): return .failure(error)
             }
         case nil:
@@ -1026,6 +1043,30 @@ func parseBatteryChargedPercentage(_ string: String) -> Result<Int, CLIParseErro
                 + "\(range.lowerBound) to \(range.upperBound), e.g. 100 or 80"))
     }
     return .success(percentage)
+}
+
+/// Accepts a whole number of KB/s for `--while-network-busy`.
+func parseNetworkRate(_ string: String) -> Result<Int, CLIParseError> {
+    parseRate(string, option: .whileNetworkBusy, range: ThroughputThreshold.networkKBps,
+              unit: "KB/s", example: ThroughputThreshold.defaultNetworkKBps)
+}
+
+/// Accepts a whole number of MB/s for `--while-disk-busy`.
+func parseDiskRate(_ string: String) -> Result<Int, CLIParseError> {
+    parseRate(string, option: .whileDiskBusy, range: ThroughputThreshold.diskMBps,
+              unit: "MB/s", example: ThroughputThreshold.defaultDiskMBps)
+}
+
+/// The message names the unit because the two options use different ones, and a
+/// threshold a thousand times too high looks fine until the session ends early.
+private func parseRate(_ string: String, option: OnOption, range: ClosedRange<Int>,
+                       unit: String, example: Int) -> Result<Int, CLIParseError> {
+    guard let rate = Int(string), range.contains(rate) else {
+        return .failure(CLIParseError(
+            message: "invalid \(option.rawValue) rate '\(string)' — use a whole number of \(unit) from "
+                + "\(range.lowerBound) to \(range.upperBound), e.g. \(example)"))
+    }
+    return .success(rate)
 }
 
 /// Accepts an IPv4 address or CIDR block, and hands back **what was typed**.

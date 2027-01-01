@@ -10,7 +10,8 @@ import Foundation
 // SystemDisplayObserver, SystemProcessRunningObserver,
 // SystemMountedVolumeObserver, SystemNetworkAddressObserver,
 // SystemVPNObserver, SystemUSBDeviceObserver, SystemCPUBusyObserver) stays in
-// Agent/ConditionObservers.swift.
+// Agent/ConditionObservers.swift, and the SSH, network and disk ones in
+// Agent/ActivityObservers.swift.
 
 /// One observation of a condition, including the answer a `Bool` return type
 /// could not express: "I could not tell."
@@ -267,6 +268,58 @@ protocol CPUBusyObserving {
     func currentBusy() -> CPUBusyReading
 }
 
+/// Whether anybody is logged in to this Mac over SSH right now.
+///
+/// Read from the login records (`utmpx`), which any process may read and no
+/// permission guards. The limit that comes with that: only a login with a
+/// terminal leaves a record. `ssh mac make`, `scp`, `rsync` and `sftp` do not,
+/// so they are invisible here. `sshDetectionLimitationNote` says so in the sheet
+/// where the rule is written.
+///
+/// Any account's login counts. This is a fact about the Mac, as an external
+/// display is, and not about one user's processes.
+protocol SSHSessionObserving {
+    func hasIncomingSession() -> ConditionReading
+}
+
+/// How fast bytes are moving. `CPUBusyReading`'s shape, for its reason: the
+/// answer is a measurement, and one that could not be taken is not a zero.
+enum ThroughputReading: Equatable {
+    case rate(bytesPerSecond: Double)
+    case undetermined
+
+    /// The yes/no a trigger needs, with the failure kept apart from "no".
+    func reading(atLeast minimum: Double) -> ConditionReading {
+        switch self {
+        case .rate(let bytesPerSecond): return ConditionReading(bytesPerSecond >= minimum)
+        case .undetermined: return .undetermined
+        }
+    }
+}
+
+/// Stateful, like `CPUBusyObserving` and with the same two requirements: a
+/// conformer must outlive the tick, and must be asked exactly once per tick.
+protocol ThroughputObserving {
+    func currentRate() -> ThroughputReading
+}
+
+/// The thresholds a person may pick, in one place so the command line, the Add
+/// sheet and the presets cannot disagree.
+///
+/// Units are decimal, as in Finder and Activity Monitor: 1 KB is 1000 bytes.
+///
+/// The lower bounds are above zero because a rate can never fall below zero, so
+/// a session with that threshold would never end.
+enum ThroughputThreshold {
+    static let networkKBps = 10...1_000_000
+    static let diskMBps = 1...10_000
+    static let defaultNetworkKBps = 500
+    static let defaultDiskMBps = 5
+
+    static func bytesPerSecond(kilobytes: Int) -> Double { Double(kilobytes) * 1_000 }
+    static func bytesPerSecond(megabytes: Int) -> Double { Double(megabytes) * 1_000_000 }
+}
+
 /// Every fact one evidence-loop tick needs, in one value.
 ///
 /// `triggersToFire` and `sessionsToEnd` each took one parameter per observer.
@@ -280,11 +333,12 @@ protocol CPUBusyObserving {
 /// the whole bundle for another implementation.
 ///
 /// Note the deliberate asymmetry. Most members are *observers*, asked a question
-/// per rule or per session. Two are pre-taken *readings*: `acPower`, because
+/// per rule or per session. The rest are pre-taken *readings*: `acPower`, because
 /// `PowerControl.batteryState()` lives in `Shared/` and the runner already reads
 /// it once a tick, and `cpuBusy`, because a CPU sample is a delta between two
 /// points in time (see `SystemCPUBusyObserver`) and so must be taken exactly
-/// once per tick by something that outlives the tick. Folding those two into
+/// once per tick by something that outlives the tick — and the two throughput
+/// readings, which are deltas for the same reason. Folding those into
 /// observers would either re-read them per session or hide state where its
 /// lifetime is not obvious. They stay readings, and this comment is why.
 ///
@@ -315,4 +369,7 @@ struct ObserverSet {
     var acPower: ConditionReading
     var battery: BatteryState
     var cpuBusy: CPUBusyReading
+    var sshSession: SSHSessionObserving
+    var networkThroughput: ThroughputReading
+    var diskThroughput: ThroughputReading
 }

@@ -134,6 +134,16 @@ list* never was. That is what these items are for.
 - [ ] Two devices from the same vendor: a rule for one does **not** fire for the other (both identifiers have to match)
 - [ ] A hub with devices behind it: the devices behind it are listed, and unplugging the hub ends a session bound to one of them
 
+**The SSH, network and disk conditions.** The rate arithmetic is unit-tested
+with made-up counters; that the real counters move as expected is not.
+
+- [ ] `keepy-uppy on --while-ssh` with another machine logged in over SSH: the session ends within ~10s of the last login closing, and a local Terminal window alone never keeps it going
+- [ ] `ssh <this mac> sleep 60` and `scp` do **not** start a `sshSessionActive` rule (the stated limitation), and the Add sheet's footnote says so
+- [ ] `kill -9` the `sshd` behind a live login: the session still ends, rather than lasting until the next restart
+- [ ] `--while-network-busy 500` through a large download, with Activity Monitor's Network tab open: the session survives a pause under two minutes and ends about two minutes after the download finishes. Repeat over a VPN, and on a link fast enough to pass 4 GB during the test
+- [ ] `--while-disk-busy 5` through a Time Machine backup or a large copy, the same way
+- [ ] Settings → Triggers → Smart Presets: each button adds one rule and then shows a tick and is disabled; removing the rule enables it again. The four buttons fit the pane without truncation
+
 **Bluetooth is deliberately absent**, not missing. It was specified alongside
 USB and cut on the research: `bluetoothd` enforces `kTCCServiceBluetoothAlways`
 and can raise the dialog, neither the app nor the agent carries a Bluetooth

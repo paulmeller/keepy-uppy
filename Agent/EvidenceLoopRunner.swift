@@ -46,6 +46,12 @@ final class EvidenceLoopRunner {
     /// A factory too: one USB enumeration answers every rule and session on
     /// the tick that took it.
     private let makeUSBDevice: () -> USBDeviceObserving
+    /// A factory too: one pass over the login records per tick.
+    private let makeSSHSession: () -> SSHSessionObserving
+    /// Held for this runner's whole life and sampled once per tick, exactly
+    /// like `cpuObserver` and for its reason: each is a rate between two reads.
+    private let networkThroughput: ThroughputObserving
+    private let diskThroughput: ThroughputObserving
     private var evidence = SessionEvidence()
     private var timer: Timer?
     /// Snapshot bookkeeping for the session-completion action, including the
@@ -65,7 +71,10 @@ final class EvidenceLoopRunner {
          mountedVolume: @escaping () -> MountedVolumeObserving = { SystemMountedVolumeObserver() },
          networkAddress: @escaping () -> NetworkAddressObserving = { SystemNetworkAddressObserver() },
          vpn: @escaping () -> VPNObserving = { SystemVPNObserver() },
-         usbDevice: @escaping () -> USBDeviceObserving = { SystemUSBDeviceObserver() }) {
+         usbDevice: @escaping () -> USBDeviceObserving = { SystemUSBDeviceObserver() },
+         sshSession: @escaping () -> SSHSessionObserving = { SystemSSHSessionObserver() },
+         networkThroughput: ThroughputObserving = SystemThroughputObserver(sampler: InterfaceByteSampler()),
+         diskThroughput: ThroughputObserving = SystemThroughputObserver(sampler: BlockStorageByteSampler())) {
         self.connection = connection
         self.appRunning = appRunning
         self.display = display
@@ -76,6 +85,9 @@ final class EvidenceLoopRunner {
         self.makeNetworkAddress = networkAddress
         self.makeVPN = vpn
         self.makeUSBDevice = usbDevice
+        self.makeSSHSession = sshSession
+        self.networkThroughput = networkThroughput
+        self.diskThroughput = diskThroughput
     }
 
     /// The timer fires every 5s and spawns a `Task` per fire, but `tick()` is
@@ -153,7 +165,10 @@ final class EvidenceLoopRunner {
                                     usbDevice: usbDevice,
                                     acPower: battery.source.acPowerReading,
                                     battery: battery,
-                                    cpuBusy: cpuObserver.currentBusy())
+                                    cpuBusy: cpuObserver.currentBusy(),
+                                    sshSession: makeSSHSession(),
+                                    networkThroughput: networkThroughput.currentRate(),
+                                    diskThroughput: diskThroughput.currentRate())
 
         let ended = sessionsToEnd(sessions, observers: observers,
                                   evidence: &evidence, now: now)

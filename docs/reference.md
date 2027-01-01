@@ -1,7 +1,7 @@
 # Reference
 
 Everything the [README](../README.md) summarises, in full: every command and
-flag, all ten trigger conditions and how they differ, and what each row of the
+flag, all fourteen trigger conditions and how they differ, and what each row of the
 menu means.
 
 It is a separate page because a README's job is to get somebody running in two
@@ -25,6 +25,9 @@ keepy-uppy on --while-subnet 192.168.1.0/24  # until you leave that network
 keepy-uppy on --while-vpn                    # until the tunnel drops
 keepy-uppy on --while-usb 05ac:024f          # until that device is unplugged
 keepy-uppy on --while-schedule 'weekdays 09:00-18:00'  # until the window closes
+keepy-uppy on --while-ssh                    # until the last SSH login closes
+keepy-uppy on --while-network-busy 500       # until traffic stays under 500 KB/s for 2 min
+keepy-uppy on --while-disk-busy 5            # until disks stay under 5 MB/s for 2 min
 keepy-uppy run -- make -j8                   # until that command finishes, see below
 keepy-uppy off                               # stop yours
 keepy-uppy off --all                         # stop everything
@@ -41,7 +44,7 @@ takes a whole percentage from 80 to 100 (use 80 if you have macOS Optimized
 Battery Charging enabled) and requires AC power plus either that percentage or
 IOKit reporting `Is Charged`. Every other `--while-…` wants
 the per-user agent running, since a daemon with no login session can't see a
-screen, a CPU, a volume, an address, a tunnel or a USB port.
+screen, a CPU, a volume, an address, a tunnel, a USB port, a login or a busy disk.
 
 `--while-cpu-busy` takes a whole percentage from 1 to 99 and needs two solid
 minutes below it before it gives up — a lull between test runs won't end your
@@ -51,6 +54,16 @@ product ID `system_profiler SPUSBDataType` prints. `--while-vpn` sees any VPN
 macOS itself knows about — System Settings, Tailscale, Cloudflare WARP, a work
 client — but not a `wg-quick` or bare `openvpn` tunnel, which macOS never
 models as a VPN at all.
+
+`--while-ssh` sees logins that open a terminal, from any account on this Mac.
+**A command sent without one — `ssh mac make`, `scp`, `rsync`, `sftp` — leaves no
+login record and isn't seen**; for a large copy use `--while-network-busy`, and
+for a remote command use `keepy-uppy run`. `--while-network-busy` takes 10 to
+1000000 KB/s and counts both directions across every interface except loopback
+and VPN tunnels (whose traffic is already counted on the network underneath).
+`--while-disk-busy` takes 1 to 10000 MB/s, reads and writes together, across
+every attached disk. Both use decimal units, as Activity Monitor does, and both
+need two solid minutes below the rate before they give up.
 
 `on` also takes one flag saying *how* awake, and it combines with any of the
 above:
@@ -254,16 +267,27 @@ you.
 ## Or don't type anything at all
 
 Settings → Triggers turns a condition into a standing rule, so the Mac starts
-keeping itself awake without you remembering to ask. Ten conditions, and they
+keeping itself awake without you remembering to ask. Fourteen conditions, and they
 fall into two groups that behave differently — which is the thing worth knowing
 before you write a rule.
 
-**Six start out holding a session open for exactly as long as the condition
+**Nine start out holding a session open for exactly as long as the condition
 lasts:** a process is running, a volume is mounted, this Mac is on a given
-network, a VPN is connected, a USB device is attached, or the clock is inside a
-recurring window you set — "weekdays, 09:00 to 18:00". Eject the drive, drop the
-tunnel or unplug the dongle and the session goes with it, the same way
-`--while-…` does from the command line.
+network, a VPN is connected, a USB device is attached, someone is connected over
+SSH, the network is busy, the disks are busy, or the clock is inside a recurring
+window you set — "weekdays, 09:00 to 18:00". Eject the drive, drop the tunnel or
+unplug the dongle and the session goes with it, the same way `--while-…` does
+from the command line.
+
+The two busy ones start on a single five-second reading at or above the rate, so
+one large web page can start a session that lasts a little over two minutes. Set
+the rate above what you see while browsing.
+
+**Smart Presets**, at the bottom of that pane, add the common ones in a click:
+incoming SSH connections, large uploads and downloads (500 KB/s), disk backups
+and builds (5 MB/s), and Xcode builds. Each makes an ordinary rule you can remove
+like any other. The Xcode one watches `xcodebuild`, which builds started inside
+the Xcode app don't use.
 
 **Five start out as a starting gun:** an app launches, an app comes to the
 front, an external display connects, power is connected, or the battery is

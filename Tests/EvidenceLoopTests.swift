@@ -52,6 +52,11 @@ final class EvidenceLoopTests: XCTestCase {
         func isPresent(vendorID: UInt16, productID: UInt16) -> ConditionReading { reading }
     }
 
+    struct FakeSSHSession: SSHSessionObserving {
+        let reading: ConditionReading
+        func hasIncomingSession() -> ConditionReading { reading }
+    }
+
     private func session(_ kind: SessionKind) -> Session {
         Session(id: UUID(), kind: kind, owner: ClientID(rawValue: "x"), ownerUID: 0,
                 persistence: .detached, origin: .manual, startedAt: t0,
@@ -76,6 +81,9 @@ final class EvidenceLoopTests: XCTestCase {
                       vpn: ConditionReading = .present,
                       usbDevice: ConditionReading = .present,
                       busy: CPUBusyReading = .undetermined,
+                      ssh: ConditionReading = .present,
+                      networkRate: ThroughputReading = .undetermined,
+                      diskRate: ThroughputReading = .undetermined,
                       at now: Date? = nil) -> [UUID] {
         sessionsToEnd(sessions,
                       // `.whileOnACPower` is the daemon's to evaluate, never
@@ -92,7 +100,10 @@ final class EvidenceLoopTests: XCTestCase {
                                              usbDevice: FakeUSBDevice(usbDevice),
                                              acPower: .undetermined,
                                              battery: BatteryState(percentage: nil, source: .unknown, isCharged: false),
-                                             cpuBusy: busy),
+                                             cpuBusy: busy,
+                                             sshSession: FakeSSHSession(reading: ssh),
+                                             networkThroughput: networkRate,
+                                             diskThroughput: diskRate),
                       evidence: &evidence, now: now ?? t0)
     }
 
@@ -333,7 +344,9 @@ final class EvidenceLoopTests: XCTestCase {
         for _ in 1...5 {
             XCTAssertTrue(tick([s], evidence: &evidence, app: .absent, display: .absent,
                                process: .absent, volume: .absent, network: .absent,
-                               vpn: .absent, usbDevice: .absent, busy: .busy(fraction: 0)).isEmpty,
+                               vpn: .absent, usbDevice: .absent, busy: .busy(fraction: 0),
+                               ssh: .absent, networkRate: .rate(bytesPerSecond: 0),
+                               diskRate: .rate(bytesPerSecond: 0)).isEmpty,
                           "the agent must never report on sessions it doesn't own evaluation of")
         }
     }
@@ -358,6 +371,53 @@ final class EvidenceLoopTests: XCTestCase {
         XCTAssertTrue(tick([s], evidence: &evidence, busy: .busy(fraction: 0.1),
                            at: t0.addingTimeInterval(5)).isEmpty,
                       "two quiet samples 5s apart are not 120s of sustained quiet")
+    }
+
+    // MARK: - SSH, network and disk activity
+
+    func testAnSSHSessionEndsOnTwoConfidentNegativesAndNeverOnAFailedRead() {
+        let s = session(.whileSSHActive)
+        var evidence = SessionEvidence()
+        for _ in 1...50 {
+            XCTAssertTrue(tick([s], evidence: &evidence, ssh: .undetermined).isEmpty)
+        }
+        XCTAssertTrue(tick([s], evidence: &evidence, ssh: .absent).isEmpty, "first negative debounces")
+        XCTAssertEqual(tick([s], evidence: &evidence, ssh: .absent), [s.id])
+    }
+
+    /// Both throughput kinds through one body, each reading its own observer.
+    private func assertEndsOnlyAfterSustainedQuiet(
+        _ kind: SessionKind, below quiet: Double, atLeast busy: Double,
+        line: UInt = #line,
+        _ tickAt: (Session, inout SessionEvidence, ThroughputReading, Date) -> [UUID]) {
+        let s = session(kind)
+        var evidence = SessionEvidence()
+        func step(_ rate: ThroughputReading, _ seconds: TimeInterval) -> [UUID] {
+            tickAt(s, &evidence, rate, t0.addingTimeInterval(seconds))
+        }
+        XCTAssertTrue(step(.rate(bytesPerSecond: quiet), 0).isEmpty, line: line)
+        XCTAssertTrue(step(.rate(bytesPerSecond: quiet), 115).isEmpty,
+                      "115 quiet seconds are not 120", line: line)
+        XCTAssertTrue(step(.rate(bytesPerSecond: busy), 118).isEmpty, line: line)
+        XCTAssertTrue(step(.rate(bytesPerSecond: quiet), 125).isEmpty,
+                      "traffic came back, so the quiet starts again", line: line)
+        XCTAssertTrue(step(.undetermined, 300).isEmpty,
+                      "a failed read is not a quiet one, however late it comes", line: line)
+        XCTAssertEqual(step(.rate(bytesPerSecond: quiet), 305), [s.id], line: line)
+    }
+
+    func testANetworkSessionEndsOnlyAfterTwoQuietMinutes() {
+        assertEndsOnlyAfterSustainedQuiet(.whileNetworkBusy(minKBps: 500),
+                                          below: 499_999, atLeast: 500_000) { s, evidence, rate, now in
+            tick([s], evidence: &evidence, networkRate: rate, at: now)
+        }
+    }
+
+    func testADiskSessionEndsOnlyAfterTwoQuietMinutes() {
+        assertEndsOnlyAfterSustainedQuiet(.whileDiskBusy(minMBps: 5),
+                                          below: 4_999_999, atLeast: 5_000_000) { s, evidence, rate, now in
+            tick([s], evidence: &evidence, diskRate: rate, at: now)
+        }
     }
 
     // MARK: - Per-session state hygiene

@@ -30,7 +30,12 @@ struct SessionEvidence {
     /// guard against *observation* transients, and is deliberately short.
     static let negativesBeforeEnding = 2
 
-    private var cpuWindows: [UUID: CPUBusyWindow] = [:]
+    /// How long a busy-rate session (CPU, network or disk) must be quiet
+    /// before it ends. All three are noisy while the work they belong to is
+    /// still going, so two samples would not do.
+    static let sustainedQuiet: TimeInterval = 120
+
+    private var quietWindows: [UUID: CPUBusyWindow] = [:]
     private var consecutiveNegatives: [UUID: Int] = [:]
 
     init() {}
@@ -39,7 +44,7 @@ struct SessionEvidence {
     /// it exists so `prune(toLive:)` is observable without exposing the
     /// dictionaries themselves.
     var trackedSessionCount: Int {
-        Set(cpuWindows.keys).union(consecutiveNegatives.keys).count
+        Set(quietWindows.keys).union(consecutiveNegatives.keys).count
     }
 
     /// Forgets sessions that are no longer live. Without this, every session
@@ -47,7 +52,7 @@ struct SessionEvidence {
     /// a deadline expiring, a safety guard firing — left its entry behind for
     /// as long as the agent ran.
     mutating func prune(toLive ids: Set<UUID>) {
-        cpuWindows = cpuWindows.filter { ids.contains($0.key) }
+        quietWindows = quietWindows.filter { ids.contains($0.key) }
         consecutiveNegatives = consecutiveNegatives.filter { ids.contains($0.key) }
     }
 
@@ -83,9 +88,22 @@ struct SessionEvidence {
         // window untouched means the 120s clock neither starts nor advances
         // on a failed read.
         guard case .busy(let fraction) = busy else { return false }
-        var window = cpuWindows[id] ?? CPUBusyWindow(threshold: threshold, sustainedFor: 120)
-        window.record(busy: fraction, at: now)
-        cpuWindows[id] = window
+        return recordAndCheckQuiet(id, value: fraction, threshold: threshold, now: now)
+    }
+
+    /// The same rule for a transfer rate, failed reads included.
+    mutating func recordAndCheckThroughputEnd(_ id: UUID, minimum: Double,
+                                              reading: ThroughputReading, now: Date) -> Bool {
+        guard case .rate(let bytesPerSecond) = reading else { return false }
+        return recordAndCheckQuiet(id, value: bytesPerSecond, threshold: minimum, now: now)
+    }
+
+    private mutating func recordAndCheckQuiet(_ id: UUID, value: Double,
+                                              threshold: Double, now: Date) -> Bool {
+        var window = quietWindows[id]
+            ?? CPUBusyWindow(threshold: threshold, sustainedFor: Self.sustainedQuiet)
+        window.record(busy: value, at: now)
+        quietWindows[id] = window
         return window.isSustainedQuiet(at: now)
     }
 }
@@ -165,6 +183,22 @@ func sessionsToEnd(
         case .whileCPUBusy(let threshold):
             if evidence.recordAndCheckCPUEnd(session.id, threshold: threshold,
                                              busy: observers.cpuBusy, now: now) {
+                ended.append(session.id)
+            }
+        case .whileSSHActive:
+            if evidence.recordAndCheckEnd(session.id, observers.sshSession.hasIncomingSession()) {
+                ended.append(session.id)
+            }
+        case .whileNetworkBusy(let minKBps):
+            if evidence.recordAndCheckThroughputEnd(
+                session.id, minimum: ThroughputThreshold.bytesPerSecond(kilobytes: minKBps),
+                reading: observers.networkThroughput, now: now) {
+                ended.append(session.id)
+            }
+        case .whileDiskBusy(let minMBps):
+            if evidence.recordAndCheckThroughputEnd(
+                session.id, minimum: ThroughputThreshold.bytesPerSecond(megabytes: minMBps),
+                reading: observers.diskThroughput, now: now) {
                 ended.append(session.id)
             }
         case .indefinite, .duration, .untilTime, .lease, .whileOnACPower, .whileBatteryCharged:

@@ -111,6 +111,15 @@ final class SessionDisplayTests: XCTestCase {
         XCTAssertEqual(remainingTimeText(for: s, now: t0), "While 0xdead:0xbeef is attached")
     }
 
+    func testTheActivityKindsNameTheirThresholdAndUnit() {
+        XCTAssertEqual(remainingTimeText(for: session(.whileSSHActive), now: t0),
+                       "While an SSH session is open")
+        XCTAssertEqual(remainingTimeText(for: session(.whileNetworkBusy(minKBps: 500)), now: t0),
+                       "While network traffic is at least 500 KB/s")
+        XCTAssertEqual(remainingTimeText(for: session(.whileDiskBusy(minMBps: 5)), now: t0),
+                       "While disk activity is at least 5 MB/s")
+    }
+
     func testOriginTextDistinguishesManualAndTrigger() {
         XCTAssertEqual(originText(for: session(.indefinite, origin: .manual)), "Started manually")
         XCTAssertEqual(originText(for: session(.indefinite, origin: .trigger)), "Started automatically")
@@ -425,6 +434,25 @@ final class TriggerCopyTests: XCTestCase {
         for tool in ["wg-quick", "openvpn", "Tunnelblick"] {
             XCTAssertTrue(note.contains(tool), "the note must name what is not covered: \(note)")
         }
+    }
+
+    /// A login without a terminal leaves no record, so the sheet has to say
+    /// that, name the everyday commands it covers, and offer what does work.
+    func testTheSSHLimitationIsStatedRatherThanSilent() {
+        let note = sshDetectionLimitationNote
+        XCTAssertTrue(note.contains("won't be detected"), note)
+        for command in ["scp", "rsync", "sftp"] { XCTAssertTrue(note.contains(command), note) }
+        XCTAssertTrue(note.contains(triggerConditionKindLabel(.networkBusy)),
+                      "the note must point at the condition by the name the picker uses: \(note)")
+    }
+
+    func testTheThroughputConditionsSayHowLongTheQuietHasToLast() {
+        for condition: TriggerCondition in [.networkBusy(minKBps: 500), .diskBusy(minMBps: 5)] {
+            XCTAssertTrue(triggerBoundEffectSubtitle(condition)?.contains("2 minutes") ?? false)
+            XCTAssertTrue(triggerBindingFootnote(condition)?.contains("2 quiet minutes") ?? false)
+        }
+        XCTAssertTrue(networkBusyTriggerNote.contains("2 minutes"))
+        XCTAssertTrue(diskBusyTriggerNote.contains("2 minutes"))
     }
 
     /// The USB condition binds, so it says "while" — and both the title and the
