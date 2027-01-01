@@ -294,7 +294,7 @@ final class SessionHistoryStoreTests: XCTestCase {
 
 @MainActor
 final class SessionNotifierHistoryTests: XCTestCase {
-    private let silent = SessionNotificationPreferences(onStop: false, onTriggerStart: false, onSafetyStop: false)
+    private let silent = SessionNotificationPreferences(onStop: false, onTriggerStart: false, onSafetyStop: false, onAutoResume: false, onIdleNudge: false)
 
     private final class Box {
         var log = SessionHistoryLog()

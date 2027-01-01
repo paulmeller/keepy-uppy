@@ -6,6 +6,10 @@ struct SafetySettingsTab: View {
     @AppStorage(SessionHistoryStore.key, store: PreferencesSuite.defaults)
     private var sessionHistory: Data?
     @State private var showsEverySession = false
+    @AppStorage(SessionNotificationPreference.idleNudgeKey, store: PreferencesSuite.defaults)
+    private var remindsAboutIdleSessions = SessionNotificationPreference.fallback
+    /// Read only while the reminder is on, as in `GeneralSettingsTab`.
+    @State private var authorization: NotificationAuthorization = .authorized
 
     /// Enough for a pattern without pushing the rest of the pane away.
     private static let sessionsShownAtFirst = 10
@@ -146,6 +150,29 @@ struct SafetySettingsTab: View {
             }
 
             Section {
+                Toggle(idleNudgeTitle, isOn: $remindsAboutIdleSessions)
+                    .onChange(of: remindsAboutIdleSessions) { isOn in
+                        guard isOn else { return }
+                        Task { authorization = await UserNotificationService().requestAuthorization() }
+                    }
+                if let note = notificationStatusNote(state: authorization, anyToggleOn: remindsAboutIdleSessions) {
+                    Text(note.sentence)
+                        .settingsFootnote()
+                    if note.offersSystemSettings, let url = URL(string: notificationSettingsURL) {
+                        HStack {
+                            Spacer()
+                            Button("Open System Settings") { NSWorkspace.shared.open(url) }
+                        }
+                    }
+                }
+            } header: {
+                Text("Forgotten Sessions")
+            } footer: {
+                Text(idleNudgeFootnote)
+                    .settingsFootnote()
+            }
+
+            Section {
                 Toggle(lidCloseChimeTitle, isOn: $config.chimeOnBatteryLidClose)
             } header: {
                 Text("Closed Lid")
@@ -177,7 +204,7 @@ struct SafetySettingsTab: View {
             } header: {
                 Text("Recent Stops")
             } footer: {
-                Text("Kept on this Mac, for you only. Keepy Uppy sends nothing anywhere.")
+                Text("Kept on this Mac, for you only.")
                     .settingsFootnote()
             }
 
@@ -187,6 +214,15 @@ struct SafetySettingsTab: View {
         .onChange(of: config) { newValue in
             SafetyConfigStore.save(newValue)
         }
+        .onAppear(perform: refreshAuthorization)
+        // Back from System Settings, perhaps having allowed notifications.
+        .onReceive(NotificationCenter.default.publisher(
+            for: NSApplication.didBecomeActiveNotification)) { _ in refreshAuthorization() }
+    }
+
+    private func refreshAuthorization() {
+        guard remindsAboutIdleSessions else { return }
+        Task { authorization = await UserNotificationService().authorizationState() }
     }
 
     private var recentSessions: some View {

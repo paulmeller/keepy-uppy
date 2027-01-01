@@ -723,6 +723,13 @@ let notifyWhenSafetyGuardStopsTitle = "When a safety guard stops your sessions"
 
 let notifyWhenSafetyGuardStopsFootnote = "Names the guard that stopped them — too hot, low battery, or the time limit. A reason isn't always available: an older background service can't be asked for one, and neither can an ending no guard was behind. When there isn't one you get the plain notice above instead, if that one is switched on."
 
+let notifyWhenResumedTitle = "When your sessions start again after charging"
+
+/// Settings → Safety & Guards, where the session limit is.
+let idleNudgeTitle = "Remind me about a forgotten session"
+
+let idleNudgeFootnote = "One notification per session, after \(compactDurationText(IdleSessionNudge.idleNudgeAfter)) of almost no processor, network or disk activity. Only for sessions you started to run indefinitely, and only while Keepy Uppy is in the menu bar. It never stops anything."
+
 /// What the grant is, in one sentence per state.
 ///
 /// Written over `NotificationAuthorization`, which is this project's own enum

@@ -172,7 +172,7 @@ and it covers Ethernet on the same network as well.
 - [ ] Add-trigger sheet → "This Mac is on a network": the footnote says plainly that this is how a Wi-Fi network is named here, and why it is matched by address block rather than by name — a user looking for a Wi-Fi trigger must not be left hunting for one
 - [ ] While on Wi-Fi, "This Mac…" offers the block that Mac's Wi-Fi address sits in, and a rule built from it fires — i.e. the Wi-Fi case really is served by this condition
 - [ ] **Nothing, anywhere in the app, ever raises a Location Services prompt** — including opening the Add sheet on this row, saving a network rule, and letting the agent run with one live
-- [ ] The broader version of that, because the README now promises it: save one rule of **every** condition kind, leave the agent running for an hour with an external drive and a USB device attached, and confirm no privacy dialog of any kind appears (Location, Bluetooth, Files and Folders, removable volumes, Accessibility). Then open System Settings → Privacy & Security and confirm Keepy Uppy appears under nothing but Login Items — a grant that was never asked for still shows up there once something triggers it. Run this with all three notification toggles left at their default of **off**: switching one on is the one thing in the app that raises a prompt, and the README's claim is scoped to exactly that exception
+- [ ] The broader version of that, because the README now promises it: save one rule of **every** condition kind, leave the agent running for an hour with an external drive and a USB device attached, and confirm no privacy dialog of any kind appears (Location, Bluetooth, Files and Folders, removable volumes, Accessibility). Then open System Settings → Privacy & Security and confirm Keepy Uppy appears under nothing but Login Items — a grant that was never asked for still shows up there once something triggers it. Run this with every notification toggle left at their default of **off**: switching one on is the one thing in the app that raises a prompt, and the README's claim is scoped to exactly that exception
 - [ ] Settings → Triggers → On Session End: configuring a script and a webhook URL (e.g. `https://webhook.site/...`), then ending a session manually from the menu, confirms both fire within ~5s
 - [ ] `keepy-uppy finished` (with a script/webhook configured) runs immediately and the CLI process doesn't exit before the webhook POST actually leaves the machine — works even with the daemon not running
 - [ ] `keepy-uppy finished --tool claude-code` threads `--tool` through to the script's `KEEPY_UPPY_TOOL` env var and the webhook JSON's `"tool"` field
@@ -319,10 +319,11 @@ below, written by the tasks that built them; nothing here repeats them.
 - [ ] Upgrading from a build made before this plan does not lose any of the above
 - [ ] With another account's session live, its menu row reads `… — started by another user` and is **not** clickable — the boundary Task 5's amendment must never cross. (Your own automatic and command-line rows are covered under Settings → Triggers above; the automatic one is clickable, the command-line one is not.)
 
-*Notifications.* All three toggles ship **off**, and switching one on is the only
+*Notifications.* Every toggle ships **off**, and switching one on is the only
 thing in this product that asks macOS for anything. Plan 8 Task 7 added the
 third — "When a safety guard stops your sessions" — and its own items are in the
-Plan 8 section below; what is here is the pair Plan 7 shipped.
+Plan 8 section below; what is here is the pair Plan 7 shipped. The two added in
+Milestone 3 are in its section.
 
 - [ ] Notifications, never turned on: no prompt has ever appeared — not at launch, not on first run, not when a session ends
 - [ ] Turning "When nothing of yours is keeping this Mac awake" on raises the system prompt **at that moment** and nowhere else
@@ -463,6 +464,45 @@ verbs they name and are not a general promise about any future mismatch.
 - [ ] With the **old** installed background service still running and this build's app: a session ending unrequested produces the reason-free wording, the app stays connected, and `log show` shows **no** reconnect loop. Sending a verb an old daemon lacks invalidates the connection server-side and ends the caller's sessions, so "declined to ask" is the only correct behaviour and a reconnect loop is the symptom of having asked
 - [ ] A trigger rule saved with "Only with the lid open": while its session is live, **shut the lid and confirm this Mac sleeps.** The rule's mode really is the session's mode, and this is the direction where being wrong is invisible from every test — a rule that quietly kept the old unconditional `.clamshell` would look identical until the lid is down
 - [ ] Save one rule using a non-default wake mode or lifetime and one plain rule, then run the **v0.1.0 download**: it shows **no** rules at all — not "1 trigger was created by a newer version", which is the *later* builds' behaviour and is the item under the volume/network conditions above. Quit it without touching that pane and both rules are back under this build; change anything in that pane first and they are gone, including the plain one. That asymmetry is what the README's downgrade paragraph now states, and it is the one item here that can destroy real data — use a throwaway account
+
+**Milestone 3 — signed updates and the guided setup:**
+
+- [ ] `just appcast <version>` on a real release signs the feed as well as the archive. **`sign_update` has never been run by this recipe**; only its dry run has been read
+- [ ] A build with this change finds and installs a properly signed update from that feed
+- [ ] …and refuses it after one character of the published `appcast.xml` is changed, and again with the feed intact but the archive altered
+- [ ] On an account that has never run it, the setup window opens on first launch, in front of other apps. Continue is unavailable until the background service is running, and becomes available without a relaunch once it is approved in System Settings
+- [ ] Close the window half way: it does not open again on the next launch. On a Mac already set up it never opens
+- [ ] Only coding assistants installed here and not yet set up are offered, and nothing is ticked that was not already on. A Mac with no battery is not offered auto-resume
+
+**Milestone 3 — alert presets:**
+
+The requests are unit-tested byte for byte. No test sends one.
+
+- [ ] For **each** of ntfy, Pushover, Slack, Discord and Telegram: Send Test Alert arrives on the phone or in the channel, and a wrong credential produces a sentence that says so without repeating it
+- [ ] With the app quit, a session ending sends an alert: the **agent** can read the Keychain item the app saved, and no Keychain dialog appears
+- [ ] …and the same from `keepy-uppy run --notify -- true` and `keepy-uppy hook idle` — the **CLI** reads it too, and each ending is announced once rather than once by the command and again by the agent
+- [ ] Install a newer signed build over this one: alerts still go out with no Keychain dialog
+- [ ] Lower the battery cutoff on battery with the lid open: the warning arrives first, then the stop. With the lid shut, there is no warning. Note whether the stop got out before this Mac slept
+- [ ] `defaults read au.com.workwireless.keepy-uppy` shows no token, key or Slack/Discord webhook address
+
+**Milestone 3 — Remote Cockpit:**
+
+The router, the limits and the page are unit-tested. The socket is not.
+
+- [ ] Off: `lsof -nP -iTCP -sTCP:LISTEN | grep -i keepy` shows nothing. On, "This Mac only": exactly one line, on `127.0.0.1`. On, "Tailscale": one line, on the `100.x` address, and never `*`
+- [ ] Switching it off closes the port within a few seconds, and a page already open stops updating
+- [ ] Scanning the QR code on a phone with Tailscale opens the page. Without Tailscale, on the same Wi-Fi, the address does not load
+- [ ] Start, Stop and Let Mac Sleep Now work from the phone. A menu-started session is listed there without a Stop button
+- [ ] After Regenerate Token…, the old link is refused
+- [ ] Turn Tailscale off and on again with the cockpit running: it comes back by itself
+- [ ] Note whether macOS shows a firewall prompt the first time it listens, with the firewall on
+
+**Milestone 3 — resume and forgotten-session notices:**
+
+- [ ] With "When your sessions start again after charging" on: a real low-battery stop followed by charging to the threshold posts `Your sessions are running again` once. Starting a session yourself before then posts nothing
+- [ ] Turning on Safety & Guards → "Remind me about a forgotten session" raises the system prompt at that moment if notifications were never allowed, and a refusal is explained beside the toggle
+- [ ] With it on, `keepy-uppy on`, and this Mac left alone: `Still need this Mac awake?` appears once after about 4 hours and the session is still running afterwards. **Also the check on the limits themselves**: if it never appears, an idle Mac's background activity is above them, and they need raising
+- [ ] The same with a long download or a build running: nothing appears
 
 **Safety guards:**
 - [x] A Release build refuses XPC connections from an unsigned binary

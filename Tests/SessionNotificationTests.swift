@@ -336,8 +336,8 @@ final class SessionNotificationTrackerTests: XCTestCase {
                           + "is a reason nobody gave this app")
         }
         XCTAssertEqual(SessionNotificationEvent.allCases.count,
-                       2 + SafetyReason.allCases.count,
-                       "the two reason-free events, plus exactly one per safety reason")
+                       4 + SafetyReason.allCases.count,
+                       "the four events that explain no ending, plus exactly one per safety reason")
     }
 }
 
@@ -374,12 +374,12 @@ final class SessionNotificationBijectionTests: XCTestCase {
         }
     }
 
-    /// The reason-free events are exactly the two that existed before, named
-    /// rather than counted — so a future event that quietly names no reason has
-    /// to be added here on purpose.
-    func testExactlyTwoEventsNameNoReason() {
+    /// The reason-free events, named rather than counted — so a future event
+    /// that quietly names no reason has to be added here on purpose.
+    func testExactlyFourEventsNameNoReason() {
         let reasonFree = SessionNotificationEvent.allCases.filter { safetyReason(named: $0) == nil }
-        XCTAssertEqual(Set(reasonFree), [.stoppedBeingKeptAwake, .triggerStartedSession])
+        XCTAssertEqual(Set(reasonFree), [.stoppedBeingKeptAwake, .triggerStartedSession,
+                                         .autoResumedFromLowBattery, .forgottenIdleSession])
     }
 }
 
@@ -441,17 +441,34 @@ final class SessionNotificationCopyTests: XCTestCase {
     /// events are *supposed* to name a cause, and the test immediately below
     /// requires them to. Together the pair say the whole rule — name a cause
     /// exactly when you were given one.
+    ///
+    /// The resume notice is left out because it *was* given one: it is raised
+    /// only when the sessions the battery guard had queued come back.
     func testAnEventWithNoReasonNamesNoCause() {
         let causes = ["because", "overheat", "too hot", "battery", "expired", "timed out",
                       "safety", "temperature", "thermal", "guard", "on its own", "by itself",
                       "nothing went wrong"]
-        for event in SessionNotificationEvent.allCases where safetyReason(named: event) == nil {
+        for event in SessionNotificationEvent.allCases
+        where safetyReason(named: event) == nil && event != .autoResumedFromLowBattery {
             let copy = sessionNotificationCopy(for: event)
             let text = (copy.title + " " + copy.body).lowercased()
             for cause in causes where text.contains(cause) {
                 XCTFail("\(event) names a cause it was never given — \(text)")
             }
         }
+    }
+
+    func testTheResumeNoticeSaysWhatStoppedAndWhatStarted() {
+        let copy = sessionNotificationCopy(for: .autoResumedFromLowBattery)
+        let text = (copy.title + " " + copy.body).lowercased()
+        for word in ["running again", "charged", "low battery"] { XCTAssertTrue(text.contains(word), text) }
+    }
+
+    /// It is only ever a question: nothing has stopped and nothing will.
+    func testTheForgottenSessionNoticeThreatensNothing() {
+        let copy = sessionNotificationCopy(for: .forgottenIdleSession)
+        XCTAssertTrue(copy.title.hasSuffix("?"), copy.title)
+        XCTAssertTrue(copy.body.contains("carry on until you stop it"), copy.body)
     }
 
     /// The distinctive word each reason's copy must contain, and — read across
@@ -510,12 +527,14 @@ final class SessionNotificationPreferenceTests: XCTestCase {
                       "refused to clear the suite — it is the shipping one")
     }
 
-    /// Pairwise over all three, and against every other key in the suite —
+    /// Pairwise over all of them, and against every other key in the suite —
     /// extended rather than duplicated, so a fourth toggle joins one loop.
     func testEachToggleHasItsOwnKey() {
         let mine = [SessionNotificationPreference.stopKey,
                     SessionNotificationPreference.triggerStartKey,
-                    SessionNotificationPreference.safetyStopKey]
+                    SessionNotificationPreference.safetyStopKey,
+                    SessionNotificationPreference.autoResumeKey,
+                    SessionNotificationPreference.idleNudgeKey]
         for (index, key) in mine.enumerated() {
             for other in mine[(index + 1)...] {
                 XCTAssertNotEqual(key, other,
@@ -533,13 +552,30 @@ final class SessionNotificationPreferenceTests: XCTestCase {
     /// from exactly one place — a toggle being switched on — so a user who
     /// never turns one on is never asked for anything, and a test suite reading
     /// an empty suite can never construct the live conformer.
-    func testAllThreeFallBackToOff() {
+    func testTheyAllFallBackToOff() {
         XCTAssertFalse(SessionNotificationPreference.fallback)
         let loaded = SessionNotificationPreference.load()
         XCTAssertFalse(loaded.onStop)
         XCTAssertFalse(loaded.onTriggerStart)
         XCTAssertFalse(loaded.onSafetyStop)
+        XCTAssertFalse(loaded.onAutoResume)
+        XCTAssertFalse(loaded.onIdleNudge)
         XCTAssertFalse(loaded.wantsAnything)
+    }
+
+    /// Each new toggle, alone: read from its own key, governing its own event
+    /// and no other.
+    func testTheResumeAndIdleTogglesAreTheirOwn() {
+        for (key, event) in [(SessionNotificationPreference.autoResumeKey, SessionNotificationEvent.autoResumedFromLowBattery),
+                             (SessionNotificationPreference.idleNudgeKey, .forgottenIdleSession)] {
+            XCTAssertTrue(PreferencesSuite.removeAllValuesForTesting())
+            PreferencesSuite.defaults.set(true, forKey: key)
+            let loaded = SessionNotificationPreference.load()
+            XCTAssertTrue(loaded.wantsAnything)
+            XCTAssertEqual(SessionNotificationEvent.allCases.filter(loaded.wants), [event])
+            PreferencesSuite.defaults.set("true", forKey: key)
+            XCTAssertFalse(SessionNotificationPreference.load().wantsAnything)
+        }
     }
 
     func testEachToggleIsReadBackFromItsOwnKey() {
@@ -596,17 +632,17 @@ final class SessionNotificationPreferenceTests: XCTestCase {
     /// silently enables the other.
     func testEachEventIsGovernedByItsOwnToggle() {
         let stopOnly = SessionNotificationPreferences(onStop: true, onTriggerStart: false,
-                                                      onSafetyStop: false)
+                                                      onSafetyStop: false, onAutoResume: false, onIdleNudge: false)
         XCTAssertTrue(stopOnly.wants(.stoppedBeingKeptAwake))
         XCTAssertFalse(stopOnly.wants(.triggerStartedSession))
 
         let triggerOnly = SessionNotificationPreferences(onStop: false, onTriggerStart: true,
-                                                         onSafetyStop: false)
+                                                         onSafetyStop: false, onAutoResume: false, onIdleNudge: false)
         XCTAssertFalse(triggerOnly.wants(.stoppedBeingKeptAwake))
         XCTAssertTrue(triggerOnly.wants(.triggerStartedSession))
 
         let nothingAtAll = SessionNotificationPreferences(onStop: false, onTriggerStart: false,
-                                                          onSafetyStop: false)
+                                                          onSafetyStop: false, onAutoResume: false, onIdleNudge: false)
         for event in SessionNotificationEvent.allCases {
             XCTAssertFalse(nothingAtAll.wants(event), "\(event) fires with every toggle off")
         }
@@ -618,7 +654,7 @@ final class SessionNotificationPreferenceTests: XCTestCase {
     /// nothing.
     func testTheOneSafetyToggleGovernsEveryReasonAndNothingElse() {
         let safetyOnly = SessionNotificationPreferences(onStop: false, onTriggerStart: false,
-                                                        onSafetyStop: true)
+                                                        onSafetyStop: true, onAutoResume: false, onIdleNudge: false)
         for reason in SafetyReason.allCases {
             XCTAssertTrue(safetyOnly.wants(sessionNotificationEvent(for: reason)),
                           "\(reason) has no toggle")
@@ -628,7 +664,7 @@ final class SessionNotificationPreferenceTests: XCTestCase {
         XCTAssertFalse(safetyOnly.wants(.triggerStartedSession))
 
         let withoutSafety = SessionNotificationPreferences(onStop: true, onTriggerStart: true,
-                                                           onSafetyStop: false)
+                                                           onSafetyStop: false, onAutoResume: false, onIdleNudge: false)
         for reason in SafetyReason.allCases {
             XCTAssertFalse(withoutSafety.wants(sessionNotificationEvent(for: reason)),
                            "\(reason) fires with the safety toggle off")
@@ -710,17 +746,17 @@ final class SessionNotifierTests: XCTestCase {
 
     /// All three on.
     private var everything: SessionNotificationPreferences {
-        SessionNotificationPreferences(onStop: true, onTriggerStart: true, onSafetyStop: true)
+        SessionNotificationPreferences(onStop: true, onTriggerStart: true, onSafetyStop: true, onAutoResume: false, onIdleNudge: false)
     }
 
     /// The Plan 7 shape: told when things stop, never told why. The whole stop
     /// path stays synchronous here, because the reason is not asked for at all.
     private var withoutReasons: SessionNotificationPreferences {
-        SessionNotificationPreferences(onStop: true, onTriggerStart: true, onSafetyStop: false)
+        SessionNotificationPreferences(onStop: true, onTriggerStart: true, onSafetyStop: false, onAutoResume: false, onIdleNudge: false)
     }
 
     private var nothing: SessionNotificationPreferences {
-        SessionNotificationPreferences(onStop: false, onTriggerStart: false, onSafetyStop: false)
+        SessionNotificationPreferences(onStop: false, onTriggerStart: false, onSafetyStop: false, onAutoResume: false, onIdleNudge: false)
     }
 
     /// One safety stop record for each of `sessions`, all naming `reason`.
@@ -781,7 +817,7 @@ final class SessionNotifierTests: XCTestCase {
     func testOnlyTheEnabledEventIsPosted() {
         let harness = self.harness(
             SessionNotificationPreferences(onStop: false, onTriggerStart: true,
-                                           onSafetyStop: false))
+                                           onSafetyStop: false, onAutoResume: false, onIdleNudge: false))
         let live = session()
         harness.notifier.record(sessions: [live], now: Date(timeIntervalSince1970: 1))
         harness.notifier.record(sessions: [], now: Date(timeIntervalSince1970: 4))
@@ -803,14 +839,14 @@ final class SessionNotifierTests: XCTestCase {
     func testTheBaselineIsKeptEvenWhileEveryToggleIsOff() {
         let service = FakeNotificationService()
         var preferences = SessionNotificationPreferences(onStop: false, onTriggerStart: false,
-                                                         onSafetyStop: false)
+                                                         onSafetyStop: false, onAutoResume: false, onIdleNudge: false)
         let notifier = SessionNotifier(ownerUID: me, preferences: { preferences },
                                        makeService: { service }, safetyStops: { [] },
                                        telemetry: { nil })
         let live = session()
         notifier.record(sessions: [live], now: Date(timeIntervalSince1970: 1))
         preferences = SessionNotificationPreferences(onStop: true, onTriggerStart: true,
-                                                     onSafetyStop: false)
+                                                     onSafetyStop: false, onAutoResume: false, onIdleNudge: false)
         notifier.record(sessions: [], now: Date(timeIntervalSince1970: 4))
         XCTAssertEqual(service.posted, [sessionNotificationCopy(for: .stoppedBeingKeptAwake)])
     }
@@ -944,7 +980,7 @@ final class SessionNotifierTests: XCTestCase {
         let live = session()
         let harness = self.harness(
             SessionNotificationPreferences(onStop: false, onTriggerStart: false,
-                                           onSafetyStop: true),
+                                           onSafetyStop: true, onAutoResume: false, onIdleNudge: false),
             records: records(for: [live], reason: .lowBattery))
         await endTheLastSession(harness, live)
         XCTAssertEqual(harness.service.posted,
@@ -958,7 +994,7 @@ final class SessionNotifierTests: XCTestCase {
         let live = session()
         let harness = self.harness(
             SessionNotificationPreferences(onStop: false, onTriggerStart: false,
-                                           onSafetyStop: true),
+                                           onSafetyStop: true, onAutoResume: false, onIdleNudge: false),
             records: [])
         await endTheLastSession(harness, live)
         XCTAssertEqual(harness.service.posted, [])

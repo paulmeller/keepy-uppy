@@ -344,6 +344,8 @@ struct GeneralSettingsTab: View {
     private var notifyWhenTriggerStarts: Bool = SessionNotificationPreference.fallback
     @AppStorage(SessionNotificationPreference.safetyStopKey, store: PreferencesSuite.defaults)
     private var notifyWhenASafetyGuardStops: Bool = SessionNotificationPreference.fallback
+    @AppStorage(SessionNotificationPreference.autoResumeKey, store: PreferencesSuite.defaults)
+    private var notifyWhenResumed: Bool = SessionNotificationPreference.fallback
     /// What macOS last said about the grant. Read only while a toggle is on —
     /// see `refreshAuthorization()`.
     @State private var authorization: NotificationAuthorization = .notDetermined
@@ -429,6 +431,9 @@ struct GeneralSettingsTab: View {
                     .onChange(of: notifyWhenASafetyGuardStops) { on in askOrRefresh(turnedOn: on) }
                 Text(notifyWhenSafetyGuardStopsFootnote)
                     .settingsFootnote()
+
+                Toggle(notifyWhenResumedTitle, isOn: $notifyWhenResumed)
+                    .onChange(of: notifyWhenResumed) { on in askOrRefresh(turnedOn: on) }
 
                 // Present only when there is something wrong to report, which
                 // is the opposite of the "always present rather than appearing
@@ -520,9 +525,9 @@ struct GeneralSettingsTab: View {
             }
     }
 
-    /// **The only place outside the guided setup that asks for the notification
-    /// grant, and it is reached only by a user switching a toggle on.** (The
-    /// setup asks on the same terms, for the box ticked there.) Not at launch,
+    /// **Asks for the notification grant, and is reached only by a user
+    /// switching a toggle on.** (The guided setup and Safety & Guards ask on the
+    /// same terms, for the controls there.) Not at launch,
     /// not on a timer, not from the notifier. Spec §4: ask lazily, at first
     /// use. A user who never turns one of these on is never asked anything,
     /// which is what keeps the README's claim about permissions true.
@@ -551,9 +556,9 @@ struct GeneralSettingsTab: View {
     /// appears — or worse, a pane that touches UserNotifications with everything
     /// switched off. `SessionNotificationPreferences.wantsAnything` answers the
     /// same question for the notifier; this is the `@AppStorage` side of it,
-    /// which cannot use that type because these are three separate bindings.
+    /// which cannot use that type because these are separate bindings.
     private var anyNotificationToggleOn: Bool {
-        notifyWhenStopped || notifyWhenTriggerStarts || notifyWhenASafetyGuardStops
+        notifyWhenStopped || notifyWhenTriggerStarts || notifyWhenASafetyGuardStops || notifyWhenResumed
     }
 
     private func openNotificationSettings() {

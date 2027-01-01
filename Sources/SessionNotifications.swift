@@ -86,6 +86,13 @@ enum SessionNotificationEvent: CaseIterable, Equatable {
     case stoppedByLowBattery
     /// The maximum-session-length backstop ended them.
     case stoppedByMaxDuration
+    /// Sessions the battery guard had ended are running again, now that this Mac
+    /// has charged. Something started with nobody asking just then, so it is
+    /// worth saying. `AutoResumeWatcher` is how the app can tell.
+    case autoResumedFromLowBattery
+    /// A session started by hand, with no end, has sat through hours of nothing
+    /// happening. Says so once and does nothing else (`IdleSessionNudge`).
+    case forgottenIdleSession
 }
 
 // MARK: - The weld between a reason and the event that names it
@@ -101,7 +108,8 @@ func sessionNotificationEvent(for reason: SafetyReason) -> SessionNotificationEv
     }
 }
 
-/// The reason an event names, or `nil` for the events that name none.
+/// The reason an event gives for an *ending*, or `nil` for the events that give
+/// none. A resume mentions the battery but ended nothing, so it is `nil` too.
 ///
 /// The other half of the weld, and the reason both halves exist rather than one
 /// `switch`: together they are a bijection, checked over `allCases` in **both**
@@ -112,7 +120,8 @@ func sessionNotificationEvent(for reason: SafetyReason) -> SessionNotificationEv
 /// that no reason can reach.
 func safetyReason(named event: SessionNotificationEvent) -> SafetyReason? {
     switch event {
-    case .stoppedBeingKeptAwake, .triggerStartedSession: return nil
+    case .stoppedBeingKeptAwake, .triggerStartedSession, .autoResumedFromLowBattery,
+         .forgottenIdleSession: return nil
     case .stoppedByThermalGuard: return .thermal
     case .stoppedByLowBattery: return .lowBattery
     case .stoppedByMaxDuration: return .maxDuration
@@ -178,6 +187,17 @@ func sessionNotificationCopy(for event: SessionNotificationEvent) -> SessionNoti
             title: "Stopped: \(safetyStopReasonPhrase(.maxDuration))",
             body: "Your sessions ran for as long as Keepy Uppy allows, so it ended them. "
                 + "Nothing you started is keeping this Mac awake any more.")
+
+    case .autoResumedFromLowBattery:
+        return SessionNotificationCopy(
+            title: "Your sessions are running again",
+            body: "This Mac has charged, so Keepy Uppy restarted what low battery had stopped.")
+    case .forgottenIdleSession:
+        // A question, because a Mac waiting for something looks the same.
+        return SessionNotificationCopy(
+            title: "Still need this Mac awake?",
+            body: "A session you started has been running for hours with very little happening. "
+                + "It will carry on until you stop it.")
     }
 }
 
@@ -253,6 +273,10 @@ enum SessionNotificationPreference {
     /// `wants(_:)` a place where a fourth reason could be given somebody else's
     /// idea of a sensible default.
     static let safetyStopKey = "notifyWhenASafetyGuardStopsSessions"
+    static let autoResumeKey = "notifyWhenSessionsResumeAfterCharging"
+    /// In Settings → Safety & Guards, beside the session limit, rather than with
+    /// the others: it is a softer answer to the same forgotten session.
+    static let idleNudgeKey = "notifyAboutForgottenIdleSessions"
 
     /// Named once, and used both as the `@AppStorage` starting value and as
     /// the answer for anyone who has never opened this pane.
@@ -263,7 +287,9 @@ enum SessionNotificationPreference {
         SessionNotificationPreferences(
             onStop: defaults.object(forKey: stopKey) as? Bool ?? fallback,
             onTriggerStart: defaults.object(forKey: triggerStartKey) as? Bool ?? fallback,
-            onSafetyStop: defaults.object(forKey: safetyStopKey) as? Bool ?? fallback)
+            onSafetyStop: defaults.object(forKey: safetyStopKey) as? Bool ?? fallback,
+            onAutoResume: defaults.object(forKey: autoResumeKey) as? Bool ?? fallback,
+            onIdleNudge: defaults.object(forKey: idleNudgeKey) as? Bool ?? fallback)
     }
 }
 
@@ -282,11 +308,15 @@ struct SessionNotificationPreferences: Equatable {
     /// "…and say which guard." A refinement of `onStop` rather than a rival to
     /// it: see `wants(_:)` for the four combinations and what each one means.
     let onSafetyStop: Bool
+    let onAutoResume: Bool
+    let onIdleNudge: Bool
 
-    init(onStop: Bool, onTriggerStart: Bool, onSafetyStop: Bool) {
+    init(onStop: Bool, onTriggerStart: Bool, onSafetyStop: Bool, onAutoResume: Bool, onIdleNudge: Bool) {
         self.onStop = onStop
         self.onTriggerStart = onTriggerStart
         self.onSafetyStop = onSafetyStop
+        self.onAutoResume = onAutoResume
+        self.onIdleNudge = onIdleNudge
     }
 
     /// Exhaustive on purpose, like `SessionKind.wireDescription`: a further
@@ -314,12 +344,14 @@ struct SessionNotificationPreferences: Equatable {
         case .triggerStartedSession: return onTriggerStart
         case .stoppedByThermalGuard, .stoppedByLowBattery, .stoppedByMaxDuration:
             return onSafetyStop
+        case .autoResumedFromLowBattery: return onAutoResume
+        case .forgottenIdleSession: return onIdleNudge
         }
     }
 
     /// Whether anything at all is switched on — the gate that keeps the live
     /// `UNUserNotificationCenter` conformer from being constructed.
-    var wantsAnything: Bool { onStop || onTriggerStart || onSafetyStop }
+    var wantsAnything: Bool { onStop || onTriggerStart || onSafetyStop || onAutoResume || onIdleNudge }
 }
 
 // MARK: - The tracker
@@ -552,6 +584,11 @@ final class SessionNotifier {
     private let telemetry: () -> DaemonTelemetry?
     private let updateHistory: ((inout SessionHistoryLog) -> Void) -> Void
 
+    private var autoResume = AutoResumeWatcher()
+    private var idleNudge = IdleSessionNudge()
+    private var lastActivitySample: Date?
+    private let sampleActivity: () -> IdleSessionNudge.Activity
+
     /// The deferred half of the most recent stop transition — the round trip
     /// that asks why, and the post that follows it.
     ///
@@ -582,6 +619,9 @@ final class SessionNotifier {
     ///     anything — which is the failure mode `Session.init`'s three defaulted
     ///     parameters produced three separate times.
     ///   - telemetry: the latest reading. No default, for the same reason.
+    ///   - sampleActivity: asked once a minute, and only while the
+    ///     forgotten-session notice is on and there is a session it could be
+    ///     about.
     init(ownerUID: UInt32 = UInt32(getuid()),
          preferences: @escaping () -> SessionNotificationPreferences
             = { SessionNotificationPreference.load() },
@@ -595,7 +635,9 @@ final class SessionNotifier {
                 SafetyStopHistoryStore.save(history)
             },
          updateHistory: @escaping ((inout SessionHistoryLog) -> Void) -> Void
-            = { SessionHistoryStore.update($0) }) {
+            = { SessionHistoryStore.update($0) },
+         sampleActivity: @escaping () -> IdleSessionNudge.Activity = IdleActivitySampler().sample) {
+        self.sampleActivity = sampleActivity
         self.tracker = SessionNotificationTracker(ownerUID: ownerUID)
         self.historyTracker = SessionHistoryTracker(ownerUID: ownerUID)
         self.telemetry = telemetry
@@ -631,6 +673,13 @@ final class SessionNotifier {
         // cannot co-occur with the stop event: one requires this user's list to
         // be empty and the other requires a new session in it.)
         post(outcome.events.filter { $0 != .stoppedBeingKeptAwake }, wanted: wanted)
+
+        // Followed whether or not it is switched on, like the tracker above.
+        let mine = sessions.filter { $0.ownerUID == tracker.ownerUID }
+        if autoResume.record(sessions: mine, waiting: telemetry()?.pendingResumeCount, now: now) {
+            post([.autoResumedFromLowBattery], wanted: wanted)
+        }
+        if wanted.onIdleNudge { lookForForgottenSessions(mine, wanted: wanted, now: now) }
 
         guard outcome.events.contains(.stoppedBeingKeptAwake) else { return }
 
@@ -690,6 +739,20 @@ final class SessionNotifier {
         }
     }
 
+    /// One notice however many sessions it is about, since it names none.
+    private func lookForForgottenSessions(_ mine: [Session], wanted: SessionNotificationPreferences, now: Date) {
+        let uid = tracker.ownerUID
+        guard mine.contains(where: { IdleSessionNudge.isCandidate($0, userID: uid) }) else { return }
+        if let last = lastActivitySample {
+            let elapsed = now.timeIntervalSince(last)
+            // Negative means the clock was set back; waiting it out could take years.
+            guard elapsed < 0 || elapsed >= IdleSessionNudge.sampleInterval else { return }
+        }
+        lastActivitySample = now
+        let forgotten = idleNudge.record(sessions: mine, userID: uid, activity: sampleActivity(), now: now)
+        if !forgotten.isEmpty { post([.forgottenIdleSession], wanted: wanted) }
+    }
+
     /// Filters by preference and posts, building a service only if something
     /// survives the filter — which is the whole of "the live conformer is never
     /// constructed unless a toggle is on".
@@ -724,6 +787,7 @@ final class SessionNotifier {
     func forgetSnapshot() {
         tracker.forgetSnapshot()
         historyTracker.forgetSnapshot()
+        autoResume.forget()
     }
 
     /// This app is about to ask the daemon to stop these sessions.

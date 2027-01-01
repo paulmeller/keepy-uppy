@@ -140,6 +140,8 @@ let settingsIndex: [SettingsIndexEntry] = [
           keywords: ["power", "percent", "low battery", "cutoff", "charge", "charged", "fully charged", "resume", "auto-resume", "recharge", "optimized battery charging"]),
     .init(title: "Maximum length", tab: .safety,
           keywords: ["limit", "backstop", "too long", "forgot", "time limit", "session limit"]),
+    .init(title: idleNudgeTitle, tab: .safety,
+          keywords: ["idle", "forgotten", "nudge", "still running", "notification"]),
     .init(title: lidCloseChimeTitle, tab: .safety,
           keywords: ["chime", "beep", "backpack", "bag", "alert", "closed lid", "reminder"]),
     .init(title: recentSessionsTitle, tab: .safety,

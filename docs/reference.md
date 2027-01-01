@@ -138,7 +138,8 @@ End when the command finishes, with two things an ordinary ending can't tell
 you: `KEEPY_UPPY_EXIT_CODE` and `KEEPY_UPPY_DURATION_SECONDS` for the script,
 `exitCode` and `durationSeconds` in the webhook's JSON. `KEEPY_UPPY_TOOL` is the
 command's name. Without the flag the session is still announced like any other,
-a few seconds later, with the exit code and duration left empty.
+a few seconds later, with the exit code and duration left empty. [Alert
+presets](#alerts-on-your-phone-or-in-a-chat) follow the same rule.
 
 ### AI coding agents
 
@@ -185,7 +186,9 @@ keepy-uppy hook end    --tool mytool --key "$ID" --notify     # over: stop now, 
 `--key` tells one conversation from another. `--key @stdin` takes it from the
 `session_id` in the JSON these tools pipe to their hooks. `--notify`, on `idle`
 and `end`, fires your script and webhook at that moment; without it a session
-that ends is announced like any other, a few seconds later.
+that ends is announced like any other, a few seconds later. An [alert
+preset](#alerts-on-your-phone-or-in-a-chat) that covers "waiting for you" is
+sent on `idle` with or without the flag.
 
 What is held is a lease, so a crashed agent can't keep this Mac awake: with
 nobody renewing it, it's gone in 15 minutes. **The same is true of a single tool
@@ -421,15 +424,36 @@ stop still means never.) And **Play a sound when the lid closes on battery**, of
 by default, plays one within a few seconds of shutting the lid on a session that
 will keep running.
 
-**Three notifications, all off until you turn one on:** when nothing of yours is
-keeping this Mac awake any more, when a trigger starts a session, and when a
-safety guard stops your sessions. The app is what announces them, so a session
+**Why sleep isn't left alone until the lid closes.** A lid-closed session turns
+macOS's `SleepDisabled` setting on when it starts and holds it the whole time. It
+would be tidier to wait for the lid to shut, but that doesn't work: the
+background service looks at the lid every 5 seconds, and a Mac whose lid closes
+without the setting already on goes to sleep in hardware before the next look.
+So the setting has to be there first, and the guards above are what limit the
+cost of that.
+
+**Five notifications, all off until you turn one on.** Four are in Settings →
+General: when nothing of yours is keeping this Mac awake any more, when a trigger
+starts a session, when a safety guard stops your sessions, and when sessions that
+low battery stopped start again after charging. The fifth, about a forgotten
+session, is described below. The app is what announces them, so a session
 that ends while it's quit ends without a word. Stopping a session yourself in
 the menu is never announced — you were there — but stopping one with
 `keepy-uppy off` in a terminal is, because from the app that looks exactly like
 a session expiring.
 
-**The third one names the guard** — too hot, low battery, or the time limit —
+**It can remind you about a session you forgot.** Settings → Safety & Guards →
+**Remind me about a forgotten session** sends one notification when a session you
+started to run indefinitely has sat through 4 hours of almost nothing: processor
+under 5%, network under 50 KB/s and disk under 1 MB/s, checked once a minute. One
+busy minute, or more than five minutes that nobody measured (this Mac slept, or
+the app was quit), starts the 4 hours again. Each session is mentioned once and
+**never stopped**, because a Mac waiting quietly for something looks exactly like
+a forgotten one. Sessions with an end, sessions a trigger started and
+`keepy-uppy run` are left out. To have long sessions ended for you, use the
+session limit in the same pane.
+
+**The safety one names the guard** — too hot, low battery, or the time limit —
 and the same reason is kept in Settings → Safety & Guards. **A reason isn't
 always available**, and you're told so rather than handed a guess: the daemon
 remembers a stop for five minutes and no longer, a background service older than
@@ -459,7 +483,16 @@ button, and the stop shortcut ends it, exactly as if you had clicked the row.
 **In-app updates (Sparkle 2).** The menu bar and **Settings → General → Updates**
 check GitHub Releases for EdDSA-signed updates (`appcast.xml`) and prompt before
 installing, so an update never silently terminates a live session. Automatic
-checks can be toggled off there at any time.
+checks can be toggled off there at any time. The list of updates is signed as well
+as the download, and the download's signature is checked before it is unpacked. A
+list or a download that fails is refused.
+
+**The first launch walks you through setup.** If the background service isn't
+running yet, a window opens with three steps: turn the service on, choose what to
+set up (hooks for the coding assistants it finds, resuming after low battery,
+safety-stop notifications), and where to find the menu. Nothing that isn't already
+on is ticked for you. It opens once, and closing it counts as done; the same
+choices are all in Settings.
 
 **The background service updates itself, with no restart.** It looks for a newer
 build once a minute and switches to it when nothing is keeping this Mac awake.
@@ -471,3 +504,69 @@ One exception: the copy being replaced is the one that has to know how to do
 this, and 0.1.9 and earlier don't. After updating from one of those, restart
 your Mac once (or run `keepy-uppy reset && keepy-uppy setup`).
 
+
+## Alerts on your phone or in a chat
+
+**Settings → Triggers → Alert Presets** sends a message through ntfy, Pushover,
+Slack, Discord or Telegram. It's off until you switch it on, and you choose which
+of these it covers:
+
+- a session ends
+- a coding assistant is waiting for you
+- a safety guard is about to stop everything
+- a safety guard stopped everything
+- sessions start again after charging
+
+| Service | What it needs |
+|---|---|
+| ntfy | A topic, and an access token if the topic is protected. Your own server works too |
+| Pushover | Your user key and an application token |
+| Slack | An incoming webhook address |
+| Discord | A channel's webhook address |
+| Telegram | A bot token and a chat ID |
+
+Tokens, keys and webhook addresses go in your Keychain, not in the preferences
+file. Everything is sent over HTTPS, except to an ntfy server on this Mac itself.
+**Send Test Alert** says whether the service accepted it.
+
+- **The service sees what the alert says**, which includes the name of the tool
+  or process that finished. On ntfy.sh, anybody who knows an unprotected topic can
+  read it, so choose a name nobody would guess.
+- **The advance warning needs the lid open.** With it shut, a guard acts at once
+  and there is nothing to warn about. If the guard was all that stood between this
+  Mac and sleep, the alert saying so may not get out before it sleeps.
+- The background agent does the sending, so this works with the app quit.
+
+## Remote Cockpit
+
+**Settings → CLI & Advanced → Remote Cockpit** serves a small web page from this
+Mac, so you can look in from your phone: what's keeping it awake, its battery and
+how hot it is. From there you can start a session, stop one, or let this Mac
+sleep. It's off by default. Off means nothing is listening.
+
+Choose where it can be reached:
+
+- **This Mac only** listens on `127.0.0.1`.
+- **Tailscale** listens on this Mac's Tailscale address and no other, so the
+  rest of your Wi-Fi or office network can't reach it. Your phone needs Tailscale
+  too.
+
+Scan the QR code or copy the link. **Both contain the key**, so treat them like a
+password; **Regenerate Token…** cuts off every device using the old
+one.
+
+What it can't do:
+
+- **Wake a sleeping Mac.** Once this Mac is asleep the page stops answering.
+- **Stop one session you started in the menu or a terminal.** Those are listed
+  without a Stop button, because the background service lets each client stop only
+  its own.
+- **Let Mac Sleep Now** is the exception. It ends *every* session, another
+  account's included, and drops any waiting to resume. A trigger whose condition
+  still holds starts its session again within seconds.
+- **Use a name.** Open it by address; a Tailscale machine name is refused, which
+  is part of what stops another website from reaching it through your browser.
+
+The page is plain HTTP. On Tailscale that travels inside Tailscale's own
+encryption. Keepy Uppy recognises the address by its range (`100.64.0.0/10`) on a
+VPN interface, so another VPN using that same range would look identical to it.

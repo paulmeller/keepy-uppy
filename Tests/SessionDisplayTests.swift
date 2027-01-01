@@ -2573,6 +2573,16 @@ final class SettingsPreferenceRoundTripTests: XCTestCase {
                 },
                 readsBackWhatWasWritten: { SessionNotificationPreference.load().onSafetyStop }
             ),
+            PreferenceUnderTest(
+                name: SessionNotificationPreference.autoResumeKey,
+                write: { self.defaults.set(true, forKey: SessionNotificationPreference.autoResumeKey) },
+                readsBackWhatWasWritten: { SessionNotificationPreference.load().onAutoResume }
+            ),
+            PreferenceUnderTest(
+                name: SessionNotificationPreference.idleNudgeKey,
+                write: { self.defaults.set(true, forKey: SessionNotificationPreference.idleNudgeKey) },
+                readsBackWhatWasWritten: { SessionNotificationPreference.load().onIdleNudge }
+            ),
             // CLI & Advanced — the two global shortcuts, one row each.
             //
             // Both rows matter more than most here. The two keys are the only
@@ -2695,7 +2705,7 @@ final class SettingsPreferenceRoundTripTests: XCTestCase {
             DefaultSessionKindPreference.fallback)
         XCTAssertEqual(SessionNotificationPreference.load(),
                        SessionNotificationPreferences(onStop: false, onTriggerStart: false,
-                                                      onSafetyStop: false))
+                                                      onSafetyStop: false, onAutoResume: false, onIdleNudge: false))
         XCTAssertEqual(
             DefaultWakeModePreference.mode(
                 rawValue: defaults.string(forKey: DefaultWakeModePreference.key) ?? ""),
