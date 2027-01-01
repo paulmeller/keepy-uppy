@@ -584,7 +584,7 @@ func thermalSensitivityExplanation(_ level: ThermalSensitivity) -> String {
     case .balanced:
         return "Stops sessions once this Mac is genuinely throttling — hot enough that work has already slowed down. Recommended."
     case .permissive:
-        return "Stops sessions only at critical temperature. Lets this Mac run hot for as long as it can before giving up."
+        return "Stops sessions only at critical temperature. Lets this Mac run hot for as long as it can before giving up, unless it heats up quickly on battery with the lid closed."
     }
 }
 

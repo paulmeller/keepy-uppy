@@ -700,7 +700,8 @@ final class SessionNotifierTests: XCTestCase {
             safetyStops: {
                 asked.value += 1
                 return records
-            })
+            },
+            telemetry: { nil })
         return Harness(notifier: notifier, service: service, builds: { counter.value },
                        asks: { asked.value })
     }
@@ -804,7 +805,8 @@ final class SessionNotifierTests: XCTestCase {
         var preferences = SessionNotificationPreferences(onStop: false, onTriggerStart: false,
                                                          onSafetyStop: false)
         let notifier = SessionNotifier(ownerUID: me, preferences: { preferences },
-                                       makeService: { service }, safetyStops: { [] })
+                                       makeService: { service }, safetyStops: { [] },
+                                       telemetry: { nil })
         let live = session()
         notifier.record(sessions: [live], now: Date(timeIntervalSince1970: 1))
         preferences = SessionNotificationPreferences(onStop: true, onTriggerStart: true,

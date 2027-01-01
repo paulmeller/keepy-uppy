@@ -219,6 +219,55 @@ final class SafetyEngineTests: XCTestCase {
         XCTAssertEqual(engine.evaluate(inputs(thermal: .nominal, now: t0.addingTimeInterval(90))), .none)
     }
 
+    // MARK: - Heating up in a bag
+
+    /// Feeds `levels` in, five seconds apart as the daemon does, and returns
+    /// what the last one produced.
+    private func climb(_ levels: [ThermalLevel], sensitivity: ThermalSensitivity,
+                       lidClosed: Bool = true, onBattery: Bool = true,
+                       every step: TimeInterval = 5) -> SafetyOutcome {
+        var engine = SafetyEngine(config: config(sensitivity: sensitivity))
+        var outcome = SafetyOutcome.none
+        for (index, level) in levels.enumerated() {
+            outcome = engine.evaluate(inputs(thermal: level, onBattery: onBattery, lidClosed: lidClosed,
+                                             now: t0.addingTimeInterval(Double(index) * step)))
+        }
+        return outcome
+    }
+
+    func testAShutMacHeatingUpFastOnBatteryIsStoppedBeforeCritical() {
+        XCTAssertEqual(climb([.nominal, .fair, .serious], sensitivity: .permissive),
+                       .stopAll(reason: .thermal))
+        XCTAssertEqual(climb([.nominal, .nominal, .fair, .fair, .serious], sensitivity: .permissive),
+                       .stopAll(reason: .thermal))
+        XCTAssertEqual(climb([.nominal, .fair], sensitivity: .permissive), .none, "warm is not hot")
+    }
+
+    /// Nothing waits out a grace period here, under any setting but Off.
+    func testFairToSeriousStopsAShutMacAtOnceUnderTheStricterSettings() {
+        for sensitivity in [ThermalSensitivity.cautious, .balanced] {
+            XCTAssertEqual(climb([.fair, .serious], sensitivity: sensitivity),
+                           .stopAll(reason: .thermal), "\(sensitivity)")
+        }
+        XCTAssertEqual(climb([.fair, .serious], sensitivity: .permissive), .none)
+    }
+
+    func testTheClimbOnlyCountsShutAndOnBattery() {
+        let levels: [ThermalLevel] = [.nominal, .fair, .serious]
+        XCTAssertEqual(climb(levels, sensitivity: .permissive, lidClosed: false), .none)
+        XCTAssertEqual(climb(levels, sensitivity: .permissive, onBattery: false), .none)
+    }
+
+    func testASlowOrUnsteadyClimbIsLeftToTheChosenLimit() {
+        XCTAssertEqual(climb([.nominal, .fair, .serious], sensitivity: .permissive, every: 120), .none)
+        XCTAssertEqual(climb([.nominal, .fair, .nominal, .serious], sensitivity: .permissive), .none)
+        XCTAssertEqual(climb([.serious, .serious], sensitivity: .permissive), .none)
+    }
+
+    func testSwitchingTheThermalGuardOffSwitchesThisOffToo() {
+        XCTAssertEqual(climb([.nominal, .fair, .serious, .critical], sensitivity: .off), .none)
+    }
+
     // MARK: - Suppression / cooldown (Change 2)
 
     /// The regression test for the worst bug this product could ship: a

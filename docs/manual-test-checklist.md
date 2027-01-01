@@ -45,6 +45,10 @@ observable from any test.
 
 **Settings → Safety & Guards:**
 - [ ] Settings → Safety & Guards: lowering the battery cutoff and confirming (via `keepy-uppy status`) the daemon picks it up within ~5s without restarting anything
+- [ ] **Play a sound when the lid closes on battery**: with it on, a default-mode session running and the charger out, shutting the lid plays one sound within a few seconds. Silent on the charger, with no session, with a "lid open only" session, or with it off
+- [ ] Run a session for over five minutes and let it end by itself: the idle menu shows `Last: …` with the right length, time and battery, clicking it removes it, and **Recent Sessions** still lists it. Clear empties the list, with Settings open and after reopening it
+- [ ] The same after a real low-battery stop with the lid shut, opened again **hours later**: the entry says it was stopped because the battery was running out, and is dated to the night before rather than to when the lid opened
+- [ ] On **Permissive**, shut and on battery under heavy load: if the Mac goes from cool to throttling inside three minutes, sessions stop before critical and the daemon log line ends `thermal trend rising`
 
 **Settings → Triggers:**
 

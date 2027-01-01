@@ -23,7 +23,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) lazy var notifier = SessionNotifier(safetyStops: { [weak self] in
         guard let self else { return [] }
         return await self.daemon.recentSafetyStops()
-    })
+    }, telemetry: { [weak self] in self?.daemon.telemetry })
+
+    private let lidCloseChime = LidCloseChime()
 
     /// The global shortcuts, and the only thing in this app that can act
     /// without the menu being open.
@@ -72,6 +74,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .sink { [weak self] connected in
                 guard !connected else { return }
                 self?.notifier.forgetSnapshot()
+            }
+            .store(in: &subscriptions)
+
+        daemon.$telemetry
+            .dropFirst()
+            .sink { [weak self] telemetry in
+                guard let self else { return }
+                self.lidCloseChime.observe(telemetry, sessions: self.daemon.sessions)
             }
             .store(in: &subscriptions)
 

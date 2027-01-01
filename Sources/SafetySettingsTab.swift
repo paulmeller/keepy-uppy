@@ -3,6 +3,12 @@ import SwiftUI
 struct SafetySettingsTab: View {
     @State private var config = SafetyConfigStore.load()
     @State private var history = SafetyStopHistoryStore.load()
+    @AppStorage(SessionHistoryStore.key, store: PreferencesSuite.defaults)
+    private var sessionHistory: Data?
+    @State private var showsEverySession = false
+
+    /// Enough for a pattern without pushing the rest of the pane away.
+    private static let sessionsShownAtFirst = 10
 
     var body: some View {
         Form {
@@ -139,6 +145,15 @@ struct SafetySettingsTab: View {
                 Text("Session Limit")
             }
 
+            Section {
+                Toggle(lidCloseChimeTitle, isOn: $config.chimeOnBatteryLidClose)
+            } header: {
+                Text("Closed Lid")
+            } footer: {
+                Text(lidCloseChimeFootnote)
+                    .settingsFootnote()
+            }
+
             // The durable half of the same feature the menu shows one line of.
             // The menu carries the newest stop until it is read; this is where
             // it stays afterwards, and the only place a pattern is visible —
@@ -165,10 +180,46 @@ struct SafetySettingsTab: View {
                 Text("Kept on this Mac, for you only. Keepy Uppy sends nothing anywhere.")
                     .settingsFootnote()
             }
+
+            recentSessions
         }
         .formStyle(.grouped)
         .onChange(of: config) { newValue in
             SafetyConfigStore.save(newValue)
+        }
+    }
+
+    private var recentSessions: some View {
+        let entries = SessionHistoryStore.decode(sessionHistory).entries
+        let shown = showsEverySession ? entries.count : Self.sessionsShownAtFirst
+        return Section {
+            if entries.isEmpty {
+                Text("None of your sessions has ended yet.")
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(entries.suffix(shown).reversed()) { entry in
+                LabeledContent {
+                    Text(entry.endedAt.formatted(date: .abbreviated, time: .shortened))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                } label: {
+                    Text(entry.kindDescription)
+                    Text(sessionHistoryDetailText(entry))
+                }
+            }
+            if entries.count > shown {
+                Button("Show All \(entries.count)") { showsEverySession = true }
+            }
+        } header: {
+            HStack {
+                Text(recentSessionsTitle)
+                Spacer()
+                Button("Clear") { SessionHistoryStore.clear() }
+                    .disabled(entries.isEmpty)
+            }
+        } footer: {
+            Text("Your last \(SessionHistoryLog.maxEntries) sessions, kept on this Mac only. One that ends while Keepy Uppy isn't in the menu bar is missed.")
+                .settingsFootnote()
         }
     }
 }

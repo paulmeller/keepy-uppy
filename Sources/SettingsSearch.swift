@@ -138,6 +138,10 @@ let settingsIndex: [SettingsIndexEntry] = [
           keywords: ["power", "percent", "low battery", "cutoff", "charge", "charged", "fully charged", "resume", "auto-resume", "recharge", "optimized battery charging"]),
     .init(title: "Maximum length", tab: .safety,
           keywords: ["limit", "backstop", "too long", "forgot", "time limit", "session limit"]),
+    .init(title: lidCloseChimeTitle, tab: .safety,
+          keywords: ["chime", "beep", "backpack", "bag", "alert", "closed lid", "reminder"]),
+    .init(title: recentSessionsTitle, tab: .safety,
+          keywords: ["history", "log", "receipt", "last session", "overnight", "how long", "recent stops"]),
 
     .init(title: "Install command line tool", tab: .advanced,
           keywords: ["cli", "path", "terminal", "usr local bin", "symlink", "keepy-uppy command"]),

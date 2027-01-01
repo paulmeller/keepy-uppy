@@ -404,6 +404,23 @@ they apply:
 They come from the background service, so they don't appear until it's as new as
 the app.
 
+**It tells you how the last one went.** With nothing running, the menu shows a
+receipt for your last session if it ran for five minutes or more: `Last: While
+claude is running · 3h 42m · ended 02:14 · 68% battery`. Click it to dismiss it.
+**Settings → Safety & Guards → Recent Sessions** keeps the last 50, with why each
+ended and what it did to the battery, and a Clear button. It's stored on this Mac
+only. The app does the recording, so a session that ends while it's quit is
+missed, and a session with a condition that you end with `keepy-uppy off` is
+listed as its condition ending, because from the app the two look the same.
+
+**Two things guard against a Mac left awake in a bag.** Shut and on battery, a
+Mac that goes from cool to throttling within three minutes is stopped there and
+then, even on the Permissive setting, which otherwise waits for critical.
+(Cautious and Balanced already stop a shut Mac at that point or sooner, and Never
+stop still means never.) And **Play a sound when the lid closes on battery**, off
+by default, plays one within a few seconds of shutting the lid on a session that
+will keep running.
+
 **Three notifications, all off until you turn one on:** when nothing of yours is
 keeping this Mac awake any more, when a trigger starts a session, and when a
 safety guard stops your sessions. The app is what announces them, so a session
@@ -413,12 +430,11 @@ the menu is never announced — you were there — but stopping one with
 a session expiring.
 
 **The third one names the guard** — too hot, low battery, or the time limit —
-and short of reading the daemon log it's the only place you're ever told *why* a
-session ended. **A reason isn't always available**, and you're told so rather
-than handed a guess: the daemon remembers a stop for five minutes and no
-longer, a background service older than the app can't be asked for one at all,
-and an ending no guard was behind has none to give. In each of those you get
-the plain notice instead, if that one is switched on. A reason is matched to
+and the same reason is kept in Settings → Safety & Guards. **A reason isn't
+always available**, and you're told so rather than handed a guess: the daemon
+remembers a stop for five minutes and no longer, a background service older than
+the app can't be asked for one at all, and an ending no guard was behind has none
+to give. In each of those you get the plain notice instead, if that one is switched on. A reason is matched to
 the exact sessions that ended and never to whatever happened to end around the
 same time, so a guard stopping one session while another expires on its own
 clock is reported as neither.

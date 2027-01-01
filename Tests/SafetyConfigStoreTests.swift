@@ -58,6 +58,30 @@ final class SafetyConfigStoreTests: XCTestCase {
         XCTAssertEqual(decoded.batteryHysteresis, 8)
         XCTAssertFalse(decoded.resumeWhenBatteryCharged)
         XCTAssertEqual(decoded.batteryResumeThreshold, BatteryState.defaultChargedThreshold)
+        XCTAssertFalse(decoded.chimeOnBatteryLidClose)
+    }
+
+    /// As saved by 0.1.x builds that had auto-resume but not the lid chime.
+    func testDecodesASafetyConfigFromBeforeTheLidChime() throws {
+        var saved = try XCTUnwrap(JSONSerialization.jsonObject(
+            with: JSONEncoder().encode(SafetyConfig.default)) as? [String: Any])
+        XCTAssertNotNil(saved.removeValue(forKey: "chimeOnBatteryLidClose"))
+        saved["resumeWhenBatteryCharged"] = true
+        saved["batteryResumeThreshold"] = 85
+
+        let decoded = try JSONDecoder().decode(
+            SafetyConfig.self, from: JSONSerialization.data(withJSONObject: saved))
+        XCTAssertFalse(decoded.chimeOnBatteryLidClose)
+        XCTAssertTrue(decoded.resumeWhenBatteryCharged)
+        XCTAssertEqual(decoded.batteryResumeThreshold, 85)
+    }
+
+    func testTheLidChimeIsOffByDefaultAndSurvivesSaving() {
+        XCTAssertFalse(SafetyConfig.default.chimeOnBatteryLidClose)
+        var config = SafetyConfig.default
+        config.chimeOnBatteryLidClose = true
+        SafetyConfigStore.save(config)
+        XCTAssertEqual(SafetyConfigStore.load(), config)
     }
 
     // MARK: - Reading a named user's config (what the root daemon does)

@@ -22,6 +22,8 @@ final class SettingsSearchTests: XCTestCase {
         XCTAssertEqual(tabFor("upload"), .triggers)
         XCTAssertEqual(tabFor("xcodebuild"), .triggers)
         XCTAssertEqual(tabFor("root"), .general, "why it wants a daemon")
+        XCTAssertEqual(tabFor("backpack"), .safety)
+        XCTAssertEqual(tabFor("history"), .safety)
         XCTAssertEqual(tabFor("sparkle"), .general, "in-app auto-updater")
         XCTAssertEqual(tabFor("auto-update"), .general)
     }

@@ -28,6 +28,8 @@ struct MenuContent: View {
     /// blob, not a plist scalar, and the menu needs to write a *derived* change
     /// (acknowledged) rather than a value the user typed.
     @State private var safetyStops = SafetyStopHistoryStore.load()
+    @AppStorage(SessionHistoryStore.key, store: PreferencesSuite.defaults)
+    private var sessionHistory: Data?
     @AppStorage(DefaultSessionKindPreference.key, store: PreferencesSuite.defaults)
     private var defaultKindRaw: String = DefaultSessionKindPreference.defaultRawValue
     @AppStorage(DefaultWakeModePreference.key, store: PreferencesSuite.defaults)
@@ -250,6 +252,14 @@ struct MenuContent: View {
             }
 
             if let telemetry = daemon.telemetry { telemetryRows(telemetry, now: now) }
+
+            // Only while idle: with something running, that is the news. A click
+            // dismisses it, like the guard line above. Settings keeps the record.
+            if daemon.sessions.isEmpty, let last = SessionHistoryStore.decode(sessionHistory).receipt {
+                Button(sessionReceiptText(last, endedText: sessionEndTimeText(last.endedAt, now: now))) {
+                    SessionHistoryStore.update { $0.dismissReceipt() }
+                }
+            }
         }
 
         if daemon.isConnected && !daemon.sessions.isEmpty {

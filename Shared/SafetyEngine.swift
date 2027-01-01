@@ -106,6 +106,10 @@ struct SafetyConfig: Codable, Equatable {
     /// restores stopped sessions (`80...100`, default `100`). Lowering to `80`
     /// accommodates macOS Optimized Battery Charging ("Charging on Hold").
     var batteryResumeThreshold: Int
+    /// Whether the app plays a sound when the lid closes on battery with a
+    /// session that will keep this Mac awake regardless. The engine ignores it;
+    /// it is here because this is where Settings → Safety & Guards is saved.
+    var chimeOnBatteryLidClose: Bool
 
     init(thermalSensitivity: ThermalSensitivity,
          batteryCutoff: Int?,
@@ -115,7 +119,8 @@ struct SafetyConfig: Codable, Equatable {
          cooldown: TimeInterval,
          batteryHysteresis: Int,
          resumeWhenBatteryCharged: Bool = false,
-         batteryResumeThreshold: Int = BatteryState.defaultChargedThreshold) {
+         batteryResumeThreshold: Int = BatteryState.defaultChargedThreshold,
+         chimeOnBatteryLidClose: Bool = false) {
         self.thermalSensitivity = thermalSensitivity
         self.batteryCutoff = batteryCutoff
         self.maxSessionDuration = maxSessionDuration
@@ -125,12 +130,12 @@ struct SafetyConfig: Codable, Equatable {
         self.batteryHysteresis = batteryHysteresis
         self.resumeWhenBatteryCharged = resumeWhenBatteryCharged
         self.batteryResumeThreshold = batteryResumeThreshold
+        self.chimeOnBatteryLidClose = chimeOnBatteryLidClose
     }
 
-    /// Hand-written so a `SafetyConfig` saved by an earlier build — before
-    /// `resumeWhenBatteryCharged` and `batteryResumeThreshold` existed — still
-    /// decodes cleanly instead of failing and discarding the user's saved
-    /// safety thresholds.
+    /// Hand-written so a `SafetyConfig` saved by an earlier build — before the
+    /// last three fields existed — still decodes cleanly instead of failing and
+    /// discarding the user's saved safety thresholds.
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         thermalSensitivity = try container.decode(ThermalSensitivity.self, forKey: .thermalSensitivity)
@@ -143,6 +148,7 @@ struct SafetyConfig: Codable, Equatable {
         resumeWhenBatteryCharged = try container.decodeIfPresent(Bool.self, forKey: .resumeWhenBatteryCharged) ?? false
         batteryResumeThreshold = try container.decodeIfPresent(Int.self, forKey: .batteryResumeThreshold)
             ?? BatteryState.defaultChargedThreshold
+        chimeOnBatteryLidClose = try container.decodeIfPresent(Bool.self, forKey: .chimeOnBatteryLidClose) ?? false
     }
 
     static let `default` = SafetyConfig(
@@ -283,6 +289,7 @@ struct SafetyEngine {
            inputs.thermal >= limit {
             return .thermal
         }
+        if isHeatingUpShut(inputs) { return .thermal }
         if inputs.onBattery, let level = inputs.batteryPercentage,
            let effective = config.effectiveBatteryCutoff(lidClosed: inputs.lidClosed) {
             if level <= effective { return .lowBattery }
@@ -292,6 +299,24 @@ struct SafetyEngine {
             return .maxDuration
         }
         return nil
+    }
+
+    /// A Mac in a bag: shut, on battery, and gone from cool to throttling inside
+    /// three minutes without once cooling on the way. Waiting for the level the
+    /// user chose would mean waiting for it to get worse, with no air to stop it.
+    ///
+    /// This only ever adds a stop under `.permissive`. The two stricter settings
+    /// already stop a shut Mac at `.serious` or sooner, climb or no climb, and a
+    /// shut Mac never waits out the grace period.
+    private func isHeatingUpShut(_ inputs: SafetyInputs) -> Bool {
+        guard inputs.lidClosed, inputs.onBattery else { return false }
+        switch config.thermalSensitivity {
+        case .off, .cautious, .balanced:
+            return false
+        case .permissive:
+            return inputs.thermal >= .serious
+                && thermalHistory.earliest == .nominal && thermalHistory.trend == .rising
+        }
     }
 
     /// Cooldown release must be anchored to when conditions *recovered*, not

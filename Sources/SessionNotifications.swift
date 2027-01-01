@@ -545,6 +545,13 @@ final class SessionNotifier {
     /// whereas the default here *is* the production behaviour.
     private let rememberStops: ([SafetyStopRecord], UInt32) -> Void
 
+    /// Session history is kept here because everything it needs already arrives
+    /// here: each snapshot, which stops this app asked for, a broken connection,
+    /// and the guard's reason.
+    private var historyTracker: SessionHistoryTracker
+    private let telemetry: () -> DaemonTelemetry?
+    private let updateHistory: ((inout SessionHistoryLog) -> Void) -> Void
+
     /// The deferred half of the most recent stop transition — the round trip
     /// that asks why, and the post that follows it.
     ///
@@ -574,18 +581,25 @@ final class SessionNotifier {
     ///     forgot to wire it would compile, run, and quietly never explain
     ///     anything — which is the failure mode `Session.init`'s three defaulted
     ///     parameters produced three separate times.
+    ///   - telemetry: the latest reading. No default, for the same reason.
     init(ownerUID: UInt32 = UInt32(getuid()),
          preferences: @escaping () -> SessionNotificationPreferences
             = { SessionNotificationPreference.load() },
          makeService: @escaping () -> NotificationPosting = { UserNotificationService() },
          safetyStops: @escaping () async -> [SafetyStopRecord],
+         telemetry: @escaping () -> DaemonTelemetry?,
          rememberStops: @escaping ([SafetyStopRecord], UInt32) -> Void
             = { records, uid in
                 var history = SafetyStopHistoryStore.load()
                 history.record(records, ownerUID: uid)
                 SafetyStopHistoryStore.save(history)
-            }) {
+            },
+         updateHistory: @escaping ((inout SessionHistoryLog) -> Void) -> Void
+            = { SessionHistoryStore.update($0) }) {
         self.tracker = SessionNotificationTracker(ownerUID: ownerUID)
+        self.historyTracker = SessionHistoryTracker(ownerUID: ownerUID)
+        self.telemetry = telemetry
+        self.updateHistory = updateHistory
         self.preferences = preferences
         self.makeService = makeService
         self.safetyStops = safetyStops
@@ -609,6 +623,7 @@ final class SessionNotifier {
     /// ask for.
     func record(sessions: [Session], now: Date = Date()) {
         let outcome = tracker.record(current: sessions, now: now)
+        recordHistory(sessions: sessions, endedUnrequested: outcome.endedUnrequested, now: now)
         let wanted = preferences()
 
         // Anything that needs no reason is posted from this same synchronous
@@ -654,6 +669,14 @@ final class SessionNotifier {
             // Mac's `usernotificationsd` has managed all three — must not also
             // cost the user the record of what happened.
             self.rememberStops(records, uid)
+            let explaining = records.filter { $0.ownerUID == uid && ended.contains($0.sessionID) }
+            if !explaining.isEmpty {
+                self.updateHistory { log in
+                    for stop in explaining {
+                        log.attribute(sessionID: stop.sessionID, to: stop.reason, at: stop.endedAt)
+                    }
+                }
+            }
             // Branches on the value captured before the round trip rather than
             // a fresh read, so the two arms stay mutually exclusive: a toggle
             // flipped mid-flight must not post a second banner for one ending.
@@ -681,8 +704,27 @@ final class SessionNotifier {
         }
     }
 
+    private func recordHistory(sessions: [Session], endedUnrequested: [UUID], now: Date) {
+        let outcome = historyTracker.record(current: sessions, endedUnrequested: endedUnrequested,
+                                            telemetry: telemetry(), now: now)
+        // Nearly every poll. Writing anyway would rewrite the preference every
+        // three seconds for as long as the app is open.
+        guard !outcome.ended.isEmpty || !outcome.explained.isEmpty else { return }
+        updateHistory { log in
+            if let reason = outcome.reason {
+                for ending in outcome.explained {
+                    log.attribute(sessionID: ending.sessionID, to: reason, at: ending.at)
+                }
+            }
+            log.record(outcome.ended)
+        }
+    }
+
     /// The connection broke. See `SessionNotificationTracker.forgetSnapshot()`.
-    func forgetSnapshot() { tracker.forgetSnapshot() }
+    func forgetSnapshot() {
+        tracker.forgetSnapshot()
+        historyTracker.forgetSnapshot()
+    }
 
     /// This app is about to ask the daemon to stop these sessions.
     func appWillStop(sessionIDs: [UUID], now: Date = Date()) {
