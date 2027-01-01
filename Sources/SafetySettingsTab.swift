@@ -7,6 +7,7 @@ struct SafetySettingsTab: View {
     @AppStorage(SessionHistoryStore.key, store: PreferencesSuite.defaults)
     private var sessionHistory: Data?
     @State private var showsEverySession = false
+    @State private var confirmsClearing = false
     @AppStorage(SessionNotificationPreference.idleNudgeKey, store: PreferencesSuite.defaults)
     private var remindsAboutIdleSessions = SessionNotificationPreference.fallback
     /// Read only while the reminder is on, as in `GeneralSettingsTab`.
@@ -216,6 +217,11 @@ struct SafetySettingsTab: View {
         .onChange(of: config) { newValue in
             SafetyConfigStore.save(newValue)
         }
+        .confirmationDialog("Clear session history?", isPresented: $confirmsClearing) {
+            Button("Clear", role: .destructive) { SessionHistoryStore.clear() }
+        } message: {
+            Text("This removes every entry under \(recentSessionsTitle) and can't be undone.")
+        }
         .onAppear(perform: refreshAuthorization)
         // Back from System Settings, perhaps having allowed notifications.
         .onReceive(NotificationCenter.default.publisher(
@@ -252,7 +258,7 @@ struct SafetySettingsTab: View {
             HStack {
                 Text(recentSessionsTitle)
                 Spacer()
-                Button("Clear") { SessionHistoryStore.clear() }
+                Button("Clear…") { confirmsClearing = true }
                     .disabled(entries.isEmpty)
             }
         } footer: {

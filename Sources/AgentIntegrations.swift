@@ -42,6 +42,12 @@ let agentIntegrationsFootnote = "Keeps this Mac awake, lid closed included, whil
 /// The one way to end up with this switched on and not behaving as described.
 let agentIntegrationsTriggerNote = "A trigger for the same tool's process keeps this Mac awake for as long as the tool is open, working or not. Remove that trigger if you want only this."
 
+/// What is said under a tool's row: what to do next, or what went wrong.
+private enum AgentIntegrationMessage {
+    case note(String)
+    case problem(String)
+}
+
 /// The section in Settings → Triggers.
 struct AgentIntegrationsSection: View {
     private let installer = AgentHookInstaller.forThisUser(
@@ -51,7 +57,7 @@ struct AgentIntegrationsSection: View {
     /// `keepy-uppy integrate` can all change them.
     @State private var rows: [AgentHookTool: AgentIntegrationRow] = [:]
     /// What the last click, or an unreadable file, has to say for itself.
-    @State private var messages: [AgentHookTool: String] = [:]
+    @State private var messages: [AgentHookTool: AgentIntegrationMessage] = [:]
 
     var body: some View {
         Section {
@@ -79,7 +85,7 @@ struct AgentIntegrationsSection: View {
                     Button(title) { perform(.install, tool) }
                 }
                 if row.canRemove {
-                    Button("Remove") { perform(.remove, tool) }
+                    Button("Remove", role: .destructive) { perform(.remove, tool) }
                 }
             }
         } label: {
@@ -91,23 +97,25 @@ struct AgentIntegrationsSection: View {
                     .foregroundStyle(row.isOn ? Color.green : Color.secondary)
             }
         }
-        if let message = messages[tool] {
-            Text(message).settingsFootnote()
+        switch messages[tool] {
+        case .note(let text): Text(text).settingsFootnote()
+        case .problem(let text): SettingsProblemLabel(text)
+        case nil: EmptyView()
         }
     }
 
     private func refresh(_ tool: AgentHookTool) {
         let status = installer.status(tool)
         rows[tool] = AgentIntegrationRow(isDetected: installer.isDetected(tool), status: status)
-        if case .unreadable(let reason) = status { messages[tool] = reason }
+        if case .unreadable(let reason) = status { messages[tool] = .problem(reason) }
     }
 
     private func perform(_ action: AgentHookInstaller.Action, _ tool: AgentHookTool) {
         do {
             try installer.apply(installer.plan(action, tool), now: Date())
-            messages[tool] = action == .install ? tool.installNote : nil
+            messages[tool] = action == .install ? tool.installNote.map { .note($0) } : nil
         } catch {
-            messages[tool] = (error as? AgentHookError)?.message ?? error.localizedDescription
+            messages[tool] = .problem((error as? AgentHookError)?.message ?? error.localizedDescription)
         }
         refresh(tool)
     }

@@ -25,6 +25,29 @@ func alertTokenTitle(_ provider: AlertProvider) -> String {
     }
 }
 
+/// Whether there is enough to send a test with. Only that the fields are filled
+/// in: one filled in wrongly is better explained by sending, which says what is
+/// wrong with it.
+func alertCanSendTest(config: AlertConfig, secret: AlertSecret) -> Bool {
+    func isFilledIn(_ text: String) -> Bool {
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+    guard config.isEnabled else { return false }
+    switch config.provider {
+    // The token is optional.
+    case .ntfy: return isFilledIn(config.ntfyServer) && isFilledIn(config.ntfyTopic)
+    case .pushover: return isFilledIn(secret.token) && isFilledIn(secret.userKey)
+    case .slack, .discord: return isFilledIn(secret.token)
+    case .telegram: return isFilledIn(secret.token) && isFilledIn(config.telegramChatID)
+    }
+}
+
+/// How the last thing the section did turned out.
+private enum AlertSectionStatus {
+    case success(String)
+    case error(String)
+}
+
 /// Settings → Triggers → Alert Presets.
 ///
 /// The ordinary fields save as they are typed, like the webhook above them. The
@@ -34,7 +57,7 @@ struct AlertSettingsSection: View {
     @State private var config = AlertConfigStore.load()
     @State private var secret = AlertSecret()
     @State private var savedSecret = AlertSecret()
-    @State private var status: String?
+    @State private var status: AlertSectionStatus?
     @State private var isSending = false
 
     private let secrets: AlertSecretStoring = KeychainSecretStore()
@@ -43,48 +66,62 @@ struct AlertSettingsSection: View {
     var body: some View {
         Section {
             Toggle("Send alerts", isOn: $config.isEnabled)
-            Picker("Service", selection: $config.provider) {
-                ForEach(AlertProvider.allCases) { Text($0.displayName).tag($0) }
-            }
-
-            switch config.provider {
-            case .ntfy:
-                field("Server", AlertConfig.defaultNtfyServer, $config.ntfyServer)
-                field("Topic", "a-name-nobody-would-guess", $config.ntfyTopic)
-            case .telegram:
-                field("Chat ID", "123456789", $config.telegramChatID)
-            case .pushover:
-                secureField("User key", $secret.userKey)
-            case .slack, .discord:
-                EmptyView()
-            }
-            secureField(alertTokenTitle(config.provider), $secret.token)
-
-            ForEach(AlertEvent.Kind.allCases) { kind in
-                Toggle(alertEventTitle(kind), isOn: binding(for: kind))
-                    .disabled(!config.isEnabled)
-            }
-
-            HStack {
-                Button("Save Credentials") { if saveSecret() { status = "Saved." } }
-                    .disabled(secret == savedSecret)
-                Button("Send Test Alert", action: sendTest)
-                    .disabled(isSending)
-                if isSending { ProgressView().controlSize(.small) }
-            }
-            if let status { Text(status).settingsFootnote() }
+            if config.isEnabled { setup }
         } header: {
             Text(alertPresetsTitle)
         } footer: {
             Text(alertPresetsFootnote).settingsFootnote()
         }
-        .onAppear(perform: loadSecret)
+        // Only while the fields are showing: reading the Keychain can raise a
+        // dialog, which nothing on screen would explain otherwise.
+        .onAppear { if config.isEnabled { loadSecret() } }
+        .onChange(of: config.isEnabled) { isOn in
+            status = nil
+            if isOn { loadSecret() }
+        }
         .onChange(of: config) { AlertConfigStore.save($0) }
         .onChange(of: config.provider) { _ in
             secret = AlertSecret()
             savedSecret = AlertSecret()
             status = nil
             loadSecret()
+        }
+    }
+
+    @ViewBuilder
+    private var setup: some View {
+        Picker("Service", selection: $config.provider) {
+            ForEach(AlertProvider.allCases) { Text($0.displayName).tag($0) }
+        }
+
+        switch config.provider {
+        case .ntfy:
+            field("Server", AlertConfig.defaultNtfyServer, $config.ntfyServer)
+            field("Topic", "a-name-nobody-would-guess", $config.ntfyTopic)
+        case .telegram:
+            field("Chat ID", "123456789", $config.telegramChatID)
+        case .pushover:
+            secureField("User key", $secret.userKey)
+        case .slack, .discord:
+            EmptyView()
+        }
+        secureField(alertTokenTitle(config.provider), $secret.token)
+
+        ForEach(AlertEvent.Kind.allCases) { kind in
+            Toggle(alertEventTitle(kind), isOn: binding(for: kind))
+        }
+
+        HStack {
+            Button("Save Credentials") { if saveSecret() { status = .success("Saved.") } }
+                .disabled(secret == savedSecret)
+            Button("Send Test Alert", action: sendTest)
+                .disabled(isSending || !alertCanSendTest(config: config, secret: secret))
+            if isSending { ProgressView().controlSize(.small) }
+        }
+        switch status {
+        case .success(let text): Text(text).settingsFootnote()
+        case .error(let text): SettingsProblemLabel(text)
+        case nil: EmptyView()
         }
     }
 
@@ -124,7 +161,7 @@ struct AlertSettingsSection: View {
                 secret = found ?? AlertSecret()
                 savedSecret = secret
             case .failure(let error):
-                status = Self.message(error)
+                status = .error(Self.message(error))
             }
         }
     }
@@ -135,7 +172,7 @@ struct AlertSettingsSection: View {
             savedSecret = secret
             return true
         } catch {
-            status = Self.message(error)
+            status = .error(Self.message(error))
             return false
         }
     }
@@ -149,7 +186,7 @@ struct AlertSettingsSection: View {
             DispatchQueue.main.async {
                 isSending = false
                 guard provider == config.provider else { return }
-                status = problem ?? "Sent. \(provider.displayName) accepted it."
+                status = problem.map { .error($0) } ?? .success("Sent. \(provider.displayName) accepted it.")
             }
         }
     }

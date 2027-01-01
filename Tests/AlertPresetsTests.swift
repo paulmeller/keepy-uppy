@@ -254,6 +254,31 @@ final class AlertPresetsTests: XCTestCase {
         for provider in AlertProvider.allCases { XCTAssertFalse(alertTokenTitle(provider).isEmpty) }
         XCTAssertEqual(searchSettings("pushover").first?.title, alertPresetsTitle)
     }
+
+    func testATestCanBeSentOnceEverythingTheServiceNeedsIsFilledIn() {
+        func canSend(_ provider: AlertProvider, token: String = "", userKey: String = "",
+                     _ change: (inout AlertConfig) -> Void = { _ in }) -> Bool {
+            var config = AlertConfig()
+            config.isEnabled = true
+            config.provider = provider
+            change(&config)
+            return alertCanSendTest(config: config, secret: AlertSecret(token: token, userKey: userKey))
+        }
+        XCTAssertFalse(canSend(.ntfy))
+        XCTAssertTrue(canSend(.ntfy) { $0.ntfyTopic = "topic" }, "its token is optional")
+        XCTAssertFalse(canSend(.ntfy) { $0.ntfyTopic = "topic"; $0.ntfyServer = " " })
+        XCTAssertFalse(canSend(.pushover, token: "token"))
+        XCTAssertFalse(canSend(.pushover, userKey: "user"))
+        XCTAssertTrue(canSend(.pushover, token: "token", userKey: "user"))
+        XCTAssertFalse(canSend(.telegram, token: "1:a"))
+        XCTAssertTrue(canSend(.telegram, token: "1:a") { $0.telegramChatID = "42" })
+        for provider in [AlertProvider.slack, .discord] {
+            XCTAssertFalse(canSend(provider, token: " \n"))
+            XCTAssertTrue(canSend(provider, token: "https://example.com"),
+                          "a wrong address is explained by sending, not by a dead button")
+            XCTAssertFalse(canSend(provider, token: "https://example.com") { $0.isEnabled = false })
+        }
+    }
 }
 
 final class AlertTrackerTests: XCTestCase {

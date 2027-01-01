@@ -68,7 +68,7 @@ struct RemoteCockpitSettingsSection: View {
                     .frame(width: 90)
             }
             if let problem = remoteCockpitPortProblem(portText) ?? problem {
-                Text(problem).settingsFootnote()
+                SettingsProblemLabel(problem)
             }
 
             if config.enabled {
