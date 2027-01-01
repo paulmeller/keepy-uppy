@@ -853,9 +853,17 @@ enum TriggerStore {
     /// under the exact key the store reads. A second copy of the literal in the
     /// tests could drift from this one, and a test that writes somewhere the
     /// store never looks proves nothing.
+    ///
+    /// Also read by `@AppStorage` in the two views that show rules, so that each
+    /// sees what the other writes.
     static let key = "triggerRules"
 
     private static var defaults: UserDefaults { PreferencesSuite.defaults }
+
+    /// The rules in a payload read by `@AppStorage`.
+    static func decode(_ data: Data?) -> [TriggerRule] {
+        decodeStored(data).elements.compactMap(\.rule)
+    }
 
     /// The rules this build can act on. Anything else on disk is still on disk;
     /// it is simply not something this build can evaluate or display.
@@ -871,7 +879,7 @@ enum TriggerStore {
     /// `[]` here means "no rules to show", and it means it for two different
     /// reasons — see `storedPayloadIsUndecodable` for the one where it is not
     /// the whole truth.
-    static func loadStored() -> [StoredTriggerRule] { decodeStored().elements }
+    static func loadStored() -> [StoredTriggerRule] { decodeStored(defaults.data(forKey: key)).elements }
 
     /// Whether there is a payload on disk that this build could not decode at
     /// all — which `loadStored()` cannot tell you, because it answers `[]` for
@@ -895,7 +903,7 @@ enum TriggerStore {
     /// it yet — that notice says "lost", not "kept", so it is different copy
     /// from `unreadableTriggerNotice` and a UI decision rather than a
     /// mechanical one.
-    static var storedPayloadIsUndecodable: Bool { decodeStored().undecodable }
+    static var storedPayloadIsUndecodable: Bool { decodeStored(defaults.data(forKey: key)).undecodable }
 
     /// The stored array, plus the fact `loadStored()`'s return type cannot
     /// carry. One decode serves both, so `save()` does not pay for it twice.
@@ -907,8 +915,8 @@ enum TriggerStore {
     /// forward. `undecodable` does not distinguish those two — a truly corrupt
     /// payload and an array with one unmodellable number both set it — because
     /// nothing downstream would do anything different with the distinction.
-    private static func decodeStored() -> (elements: [StoredTriggerRule], undecodable: Bool) {
-        guard let data = defaults.data(forKey: key) else { return ([], false) }
+    static func decodeStored(_ data: Data?) -> (elements: [StoredTriggerRule], undecodable: Bool) {
+        guard let data else { return ([], false) }
         guard let stored = try? JSONDecoder().decode([StoredTriggerRule].self, from: data)
         else { return ([], true) }
         return (stored, false)
@@ -923,8 +931,7 @@ enum TriggerStore {
     /// destroy the rules — the same shape as `Session`'s three defaulted fields,
     /// where the compiler is happy and the value quietly becomes somebody else's
     /// idea of harmless. Going and fetching them means no call site can omit
-    /// them, because no call site passes them. `save(_:)` therefore keeps its
-    /// `[TriggerRule]` signature and its two callers are unchanged.
+    /// them, because no call site passes them.
     ///
     /// Preserved elements are appended after `rules`. Their original positions
     /// are not recoverable in any meaningful sense — the caller may have
@@ -932,11 +939,11 @@ enum TriggerStore {
     /// rule order carries no behaviour, only display order in the pane that
     /// cannot show these anyway.
     ///
-    /// The read-then-write is not atomic. Only the Settings UI ever writes this
-    /// key, from the main thread, so there is no second writer to race; the
-    /// agent and daemon only ever read.
+    /// The read-then-write is not atomic. Only the app ever writes this key —
+    /// Settings and the menu, both from the main thread — so there is no second
+    /// writer to race; the agent and daemon only ever read.
     static func save(_ rules: [TriggerRule]) {
-        let stored = decodeStored()
+        let stored = decodeStored(defaults.data(forKey: key))
         let preserved = stored.elements.filter { $0.rule == nil }
         guard let data = try? JSONEncoder().encode(rules.map(StoredTriggerRule.readable) + preserved)
         else { return }
@@ -946,13 +953,30 @@ enum TriggerStore {
         }
         // The one loss element-wise skipping cannot prevent, said out loud at
         // the instant it becomes permanent. Bounded for the same reason the
-        // line above is: only the Settings UI ever reaches `save()`, whereas
+        // line above is: only an edit in the app ever reaches `save()`, whereas
         // `load()` runs every 5s forever and is deliberately silent.
         if stored.undecodable {
             triggerLogger.error(
                 "overwriting a stored trigger payload this build could not decode at all; any rules it held are being lost now, not merely hidden")
         }
         defaults.set(data, forKey: key)
+    }
+
+    /// Changes what is stored now, rather than what a view last saw. Settings
+    /// and the menu can both be open, and saving a list one of them read earlier
+    /// would undo what the other has done since.
+    static func update(_ change: (inout [TriggerRule]) -> Void) {
+        var rules = load()
+        change(&rules)
+        save(rules)
+    }
+
+    /// Does nothing to a rule that has since been removed.
+    static func setEnabled(_ enabled: Bool, for id: TriggerRule.ID) {
+        update { rules in
+            guard let index = rules.firstIndex(where: { $0.id == id }) else { return }
+            rules[index].enabled = enabled
+        }
     }
 }
 

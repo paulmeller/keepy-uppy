@@ -1035,6 +1035,33 @@ final class TriggerRuleTests: XCTestCase {
         XCTAssertEqual(TriggerStore.loadStored().unreadableCount, 1)
     }
 
+    /// What the two live views read, from the payload `@AppStorage` hands them.
+    func testDecodingAPayloadAgreesWithLoadingIt() {
+        XCTAssertEqual(TriggerStore.decode(nil), [])
+        XCTAssertEqual(TriggerStore.decode(Data("rubbish".utf8)), [])
+        let good = rule(.acPowerConnected)
+        writeStoredPayload([storedElement(good), futureRule])
+        let data = PreferencesSuite.defaults.data(forKey: TriggerStore.key)
+        XCTAssertEqual(TriggerStore.decode(data), [good])
+        XCTAssertEqual(TriggerStore.decodeStored(data).elements.unreadableCount, 1)
+    }
+
+    /// Settings and the menu can both be open. Each change has to land on what
+    /// is stored by then, including what the other one has just written.
+    func testAnEditChangesWhatIsStoredNow() {
+        let first = rule(.acPowerConnected), second = rule(.vpnActive)
+        writeStoredPayload([storedElement(first), futureRule])
+        TriggerStore.update { $0.append(second) }
+        TriggerStore.setEnabled(false, for: first.id)
+        XCTAssertEqual(TriggerStore.load().map(\.id), [first.id, second.id])
+        XCTAssertEqual(TriggerStore.load().map(\.enabled), [false, true])
+        XCTAssertEqual(TriggerStore.loadStored().unreadableCount, 1)
+
+        TriggerStore.update { $0.removeAll { $0.id == first.id } }
+        TriggerStore.setEnabled(true, for: first.id)
+        XCTAssertEqual(TriggerStore.load(), [second], "switching on a removed rule must not bring it back")
+    }
+
     /// A readable rule must be written exactly once — the merge appends what was
     /// skipped, it does not append everything it read.
     func testASaveDoesNotDuplicateTheRulesItCanRead() {

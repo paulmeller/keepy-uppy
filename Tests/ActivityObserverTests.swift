@@ -149,6 +149,14 @@ final class SmartTriggerPresetTests: XCTestCase {
         ]), "a different threshold is a different rule")
     }
 
+    func testAddingAPresetTwiceAddsItOnce() {
+        var rules: [TriggerRule] = []
+        SmartTriggerPreset.incomingSSH.add(to: &rules)
+        SmartTriggerPreset.incomingSSH.add(to: &rules)
+        SmartTriggerPreset.diskActivity.add(to: &rules)
+        XCTAssertEqual(rules.map(\.condition), [SmartTriggerPreset.incomingSSH, .diskActivity].map(\.condition))
+    }
+
     func testTheDefaultThresholdsAreInsideTheirRanges() {
         XCTAssertTrue(ThroughputThreshold.networkKBps.contains(ThroughputThreshold.defaultNetworkKBps))
         XCTAssertTrue(ThroughputThreshold.diskMBps.contains(ThroughputThreshold.defaultDiskMBps))

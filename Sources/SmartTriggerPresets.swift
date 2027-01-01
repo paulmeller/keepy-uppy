@@ -54,4 +54,9 @@ enum SmartTriggerPreset: CaseIterable, Identifiable {
     func isCovered(by rules: [TriggerRule]) -> Bool {
         rules.contains { $0.condition == condition }
     }
+
+    /// Adds the rule, unless the list already has it.
+    func add(to rules: inout [TriggerRule]) {
+        if !isCovered(by: rules) { rules.append(makeRule()) }
+    }
 }

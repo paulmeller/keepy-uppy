@@ -2,15 +2,11 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct TriggersSettingsTab: View {
-    @State private var rules = TriggerStore.load()
-    /// Rules the store is holding on to that this build cannot decode — written
-    /// by a newer version, kept verbatim by `TriggerStore.save`, and impossible
-    /// to render here because nothing in this build knows what they say. Read
-    /// once, like `rules`: only this pane writes the store, so the count cannot
-    /// change underneath it.
-    @State private var unreadableRuleCount = TriggerStore.loadStored().unreadableCount
+    /// Live rather than read once, because the menu's Triggers submenu writes the
+    /// same store, possibly while this pane is open.
+    @AppStorage(TriggerStore.key, store: PreferencesSuite.defaults)
+    private var triggerData: Data?
     @State private var isAddingRule = false
-    @State private var selection: TriggerRule.ID?
     @State private var completionConfig = SessionCompletionStore.load()
     /// Why the last script pick was rejected, or `nil`. Mirrors
     /// `AddTriggerSheet.pickerError` — a picker that silently does nothing is
@@ -18,64 +14,50 @@ struct TriggersSettingsTab: View {
     @State private var scriptError: String?
 
     var body: some View {
-        VStack(spacing: 0) {
+        // One form, so the pane scrolls as one thing and its header is at the
+        // top, like the other four.
+        Form {
+            Section {
+                SettingsPaneHeader(tab: .triggers)
+            }
+
+            let stored = TriggerStore.decodeStored(triggerData).elements
+            triggersSection(rules: stored.compactMap(\.rule), unreadableCount: stored.unreadableCount)
+            smartPresetsSection(rules: stored.compactMap(\.rule))
+            AgentIntegrationsSection()
+            sessionEndSection
+            AlertSettingsSection()
+        }
+        .formStyle(.grouped)
+        .sheet(isPresented: $isAddingRule) {
+            AddTriggerSheet { rule in TriggerStore.update { $0.append(rule) } }
+        }
+    }
+
+    private func triggersSection(rules: [TriggerRule], unreadableCount: Int) -> some View {
+        Section {
             if rules.isEmpty {
                 emptyState
             } else {
-                ruleList
+                ForEach(rules, content: row)
             }
 
-            // Below the list and above its editing footer, so it reads as a
-            // statement about what the list is not showing. It matters most in
-            // the `rules.isEmpty` branch, where the empty state otherwise says
-            // "No Triggers" to somebody who has several.
-            if let notice = unreadableTriggerNotice(count: unreadableRuleCount) {
+            // Directly below the rules, so it reads as a statement about what
+            // the list is not showing. It matters most under the empty state,
+            // which otherwise says "No Triggers" to somebody who has several.
+            if let notice = unreadableTriggerNotice(count: unreadableCount) {
                 Text(notice)
                     .settingsFootnote()
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 8)
             }
-
-            smartPresets
-
-            Divider()
-
-            // The classic macOS list-editing footer: add and remove live
-            // under the list they act on, rather than the previous layout's
-            // inline row that crammed two pickers, a text field and a button
-            // onto one line and changed shape as you used it.
-            HStack(spacing: 0) {
-                Button {
-                    isAddingRule = true
-                } label: {
-                    Image(systemName: "plus")
-                        .frame(width: 24, height: 20)
-                }
-                .help("Add a trigger")
-
-                Button {
-                    removeSelected()
-                } label: {
-                    Image(systemName: "minus")
-                        .frame(width: 24, height: 20)
-                }
-                .disabled(selection == nil)
-                .help("Remove the selected trigger")
-
+        } header: {
+            HStack {
+                Text("Triggers")
                 Spacer()
-            }
-            .buttonStyle(.borderless)
-            .padding(6)
-
-            Divider()
-
-            completionSection
-        }
-        .sheet(isPresented: $isAddingRule) {
-            AddTriggerSheet { rule in
-                rules.append(rule)
-                TriggerStore.save(rules)
+                // The empty state has this button already.
+                if !rules.isEmpty {
+                    Button { isAddingRule = true } label: { Label("Add…", systemImage: "plus") }
+                        .help("Add a trigger")
+                }
             }
         }
     }
@@ -87,56 +69,47 @@ struct TriggersSettingsTab: View {
     /// assistant's own completion hook can also fire this immediately via
     /// `keepy-uppy finished`, independent of the Agent's poll — see the
     /// README's "AI coding-assistant integration" section.
-    private var completionSection: some View {
-        Form {
-            Section {
-                SettingsPaneHeader(tab: .triggers)
-            }
-
-            AgentIntegrationsSection()
-
-            Section {
-                LabeledContent("Script") {
-                    HStack {
-                        Text(completionConfig.scriptPath?.isEmpty == false ? completionConfig.scriptPath! : "None chosen")
-                            .foregroundStyle(completionConfig.scriptPath?.isEmpty == false ? .primary : .secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        Spacer()
-                        if completionConfig.scriptPath?.isEmpty == false {
-                            Button("Clear") { setScriptPath(nil) }
-                        }
-                        Button("Choose…") { chooseScript() }
+    private var sessionEndSection: some View {
+        Section {
+            LabeledContent("Script") {
+                HStack {
+                    Text(completionConfig.scriptPath?.isEmpty == false ? completionConfig.scriptPath! : "None chosen")
+                        .foregroundStyle(completionConfig.scriptPath?.isEmpty == false ? .primary : .secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer()
+                    if completionConfig.scriptPath?.isEmpty == false {
+                        Button("Clear") { setScriptPath(nil) }
                     }
-                }
-                if let scriptError {
-                    Text(scriptError)
-                        .settingsFootnote()
-                        .foregroundStyle(.red)
-                }
-                LabeledContent("Webhook URL") {
-                    TextField("https://example.com/hook", text: webhookURLBinding)
-                        .textFieldStyle(.roundedBorder)
-                }
-            } header: {
-                Text("On Session End")
-            } footer: {
-                // Two lines, and the second one is the return half of a
-                // two-way signpost: the three ways of being told a session
-                // ended now live on two tabs, and General → Notifications
-                // points back here. One-directional signposting only helps the
-                // reader who happened to start on the right tab.
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(sessionEndActionsFootnote)
-                        .settingsFootnote()
-                    Text(sessionEndActionsNotificationsSignpost)
-                        .settingsFootnote()
+                    Button("Choose…") { chooseScript() }
                 }
             }
-
-            AlertSettingsSection()
+            if let scriptError {
+                SettingsProblemLabel(scriptError)
+            }
+            LabeledContent("Webhook URL") {
+                // A form draws a field's title beside it, so the example goes in
+                // the prompt. Verbatim, or it is made into a link.
+                TextField("Webhook URL", text: webhookURLBinding,
+                          prompt: Text(verbatim: "https://example.com/hook"))
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+            }
+        } header: {
+            Text("On Session End")
+        } footer: {
+            // Two lines, and the second one is the return half of a
+            // two-way signpost: the three ways of being told a session
+            // ended now live on two tabs, and General → Notifications
+            // points back here. One-directional signposting only helps the
+            // reader who happened to start on the right tab.
+            VStack(alignment: .leading, spacing: 6) {
+                Text(sessionEndActionsFootnote)
+                    .settingsFootnote()
+                Text(sessionEndActionsNotificationsSignpost)
+                    .settingsFootnote()
+            }
         }
-        .formStyle(.grouped)
     }
 
     private var webhookURLBinding: Binding<String> {
@@ -186,20 +159,14 @@ struct TriggersSettingsTab: View {
 
     /// One click per common rule. A preset the list already covers stays
     /// visible but disabled, so a second click cannot add a duplicate.
-    private var smartPresets: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(smartPresetsTitle)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+    private func smartPresetsSection(rules: [TriggerRule]) -> some View {
+        Section(smartPresetsTitle) {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: 8)],
                       alignment: .leading, spacing: 6) {
                 ForEach(SmartTriggerPreset.allCases) { preset in
                     let isAdded = preset.isCovered(by: rules)
                     Button {
-                        let rule = preset.makeRule()
-                        rules.append(rule)
-                        TriggerStore.save(rules)
-                        selection = rule.id
+                        TriggerStore.update { preset.add(to: &$0) }
                     } label: {
                         Label(preset.title, systemImage: isAdded ? "checkmark" : "plus")
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -211,97 +178,81 @@ struct TriggersSettingsTab: View {
                 }
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
     }
 
     private var emptyState: some View {
         VStack(spacing: 8) {
             Image(systemName: "bolt.slash")
-                .font(.system(size: 34, weight: .light))
+                .font(.system(size: 28, weight: .light))
                 .foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
             Text("No Triggers")
-                .font(.title3.weight(.semibold))
-            Text("Triggers start a session for you — when an app launches or comes to the front, a display is plugged in, power is connected, the battery is charged, a volume is mounted, this Mac joins a network, a VPN connects, a USB device is attached, someone connects over SSH, the network or disks are busy, or a process (like a coding-assistant CLI) is running.")
+                .font(.headline)
+            Text("A trigger starts a session for you, such as when an app opens, a display or power is connected, or someone logs in over SSH.")
                 .settingsFootnote()
                 .multilineTextAlignment(.center)
-                .frame(maxWidth: 320)
+                .frame(maxWidth: 360)
+            Button("Add Trigger…") { isAddingRule = true }
+                .buttonStyle(.borderedProminent)
+                .padding(.top, 4)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding()
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 8)
     }
 
-    private var ruleList: some View {
-        List(selection: $selection) {
-            ForEach(rules) { rule in
-                HStack(spacing: 10) {
-                    Toggle("", isOn: binding(for: rule).enabled)
-                        .labelsHidden()
-                        .help(rule.enabled ? "Turn this trigger off" : "Turn this trigger on")
+    private func row(for rule: TriggerRule) -> some View {
+        HStack(spacing: 10) {
+            Toggle(triggerRuleTitle(rule), isOn: isEnabled(rule))
+                .labelsHidden()
+                .help(rule.enabled ? "Turn this trigger off" : "Turn this trigger on")
 
-                    VStack(alignment: .leading, spacing: 1) {
-                        // `triggerRuleTitle`, not `triggerConditionTitle`: the
-                        // same condition reads as timed under one rule and as
-                        // bound under another now that the lifetime is the
-                        // rule's to choose, and this row is where a user would
-                        // first notice a title promising a stop that will not
-                        // come.
-                        Text(triggerRuleTitle(rule))
-                            .fontWeight(.medium)
-                        Text(triggerEffectSubtitle(rule))
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                        // Absent for the request every trigger used to make, so
-                        // an ordinary list gains no noise — see
-                        // `triggerPowerNote`.
-                        if let power = triggerPowerNote(rule.effect.power) {
-                            Text(power)
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    // A disabled rule stays legible but visibly inactive,
-                    // rather than looking identical to an active one.
-                    .opacity(rule.enabled ? 1 : 0.45)
-
-                    Spacer()
-                }
-                .padding(.vertical, 2)
-                .tag(rule.id)
-                .contextMenu {
-                    Button("Remove", role: .destructive) { remove(rule.id) }
+            VStack(alignment: .leading, spacing: 1) {
+                // `triggerRuleTitle`, not `triggerConditionTitle`: the
+                // same condition reads as timed under one rule and as
+                // bound under another now that the lifetime is the
+                // rule's to choose, and this row is where a user would
+                // first notice a title promising a stop that will not
+                // come.
+                Text(triggerRuleTitle(rule))
+                    .fontWeight(.medium)
+                Text(triggerEffectSubtitle(rule))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                // Absent for the request every trigger used to make, so
+                // an ordinary list gains no noise — see
+                // `triggerPowerNote`.
+                if let power = triggerPowerNote(rule.effect.power) {
+                    Text(power)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
                 }
             }
-        }
-        .listStyle(.inset)
-        .alternatingRowBackgroundsIfAvailable()
-    }
+            // A disabled rule stays legible but visibly inactive,
+            // rather than looking identical to an active one.
+            .opacity(rule.enabled ? 1 : 0.45)
 
-    /// Looks the rule up by id *inside* the closures. Capturing the index
-    /// instead crashes: SwiftUI can evaluate an outgoing row's retained
-    /// binding after `rules` has already shrunk (row-removal animation), so
-    /// `rules[index]` traps on an out-of-range subscript — and this pane now
-    /// has two removal paths (minus button, context menu) that reach it.
-    private func binding(for rule: TriggerRule) -> Binding<TriggerRule> {
-        Binding(
-            get: { rules.first(where: { $0.id == rule.id }) ?? rule },
-            set: { newValue in
-                guard let index = rules.firstIndex(where: { $0.id == rule.id }) else { return }
-                rules[index] = newValue
-                TriggerStore.save(rules)
+            Spacer()
+
+            // On the row rather than under the list, because a row in a form
+            // can't be selected first.
+            Button(role: .destructive) { remove(rule.id) } label: {
+                Image(systemName: "minus.circle")
             }
-        )
+            .buttonStyle(.borderless)
+            .help("Remove this trigger")
+            .accessibilityLabel("Remove \(triggerRuleTitle(rule))")
+        }
+        .contextMenu {
+            Button("Remove", role: .destructive) { remove(rule.id) }
+        }
     }
 
-    private func removeSelected() {
-        guard let selection else { return }
-        remove(selection)
+    private func isEnabled(_ rule: TriggerRule) -> Binding<Bool> {
+        Binding(get: { rule.enabled }, set: { TriggerStore.setEnabled($0, for: rule.id) })
     }
 
     private func remove(_ id: TriggerRule.ID) {
-        rules.removeAll { $0.id == id }
-        if selection == id { selection = nil }
-        TriggerStore.save(rules)
+        TriggerStore.update { $0.removeAll { $0.id == id } }
     }
 }
 
@@ -974,17 +925,5 @@ private struct AddTriggerSheet: View {
         bundleID = identifier
         appName = bundle.infoDictionary?["CFBundleName"] as? String
             ?? url.deletingPathExtension().lastPathComponent
-    }
-}
-
-private extension View {
-    /// `alternatingRowBackgrounds` is macOS 14+, and this ships back to 13.
-    @ViewBuilder
-    func alternatingRowBackgroundsIfAvailable() -> some View {
-        if #available(macOS 14, *) {
-            self.alternatingRowBackgrounds()
-        } else {
-            self
-        }
     }
 }
