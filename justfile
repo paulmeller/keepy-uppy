@@ -40,6 +40,12 @@ test: generate
 run: build
     open "{{app_path}}"
 
+# Build, test, Developer ID-sign, and atomically install into /Applications on
+# this Mac (no Apple notarization credentials needed). Pass flags like
+# `--dry-run`, `--skip-tests`, or `--force`: `just install-local --dry-run`.
+install-local *args:
+    bash packaging/install-local.sh {{args}}
+
 # Both credentials are validated *before* the source file is touched, so a
 # missing one aborts with a clean tree. The `trap ... EXIT` is installed
 # before the substitution and runs on normal exit, a failing `xcodebuild`,
