@@ -1,6 +1,10 @@
 name: Keepy Uppy
 options:
   createIntermediateGroups: true
+packages:
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    from: 2.7.0
 targets:
   Keepy Uppy:
     type: application
@@ -38,6 +42,10 @@ targets:
         codeSign: true
         copy:
           destination: executables
+      # THIS TARGET ONLY. Sparkle drives in-app auto-updates for the menu-bar
+      # app (checking GitHub Releases' signed appcast.xml). The root daemon,
+      # agent, and CLI stay dependency-free.
+      - package: Sparkle
       - sdk: IOKit.framework
       # This target compiles Agent/ConditionObservers.swift (see `sources`
       # above), so it links whatever that file imports — even though the app

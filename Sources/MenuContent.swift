@@ -21,6 +21,7 @@ struct MenuContent: View {
     /// that the XPC client stays a transport and
     /// `SessionNotificationTracker` stays the only thing that decides anything.
     let notifier: SessionNotifier
+    @ObservedObject var updater: UpdateService
     /// This user's own record of guard stops, read once when the menu opens.
     ///
     /// `@State` rather than `@AppStorage`: the value is a struct behind a JSON
@@ -401,6 +402,11 @@ struct MenuContent: View {
         }
 
         Divider()
+
+        Button(UpdateFeed.checkForUpdatesMenuTitle) {
+            updater.checkForUpdates()
+        }
+        .disabled(!updater.canCheckForUpdates)
 
         // `SettingsLink` is the only supported way to open the `Settings`
         // scene, but it needs macOS 14 and this ships back to 13. The 13

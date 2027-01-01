@@ -293,3 +293,11 @@ Shortcut you run from anywhere. They need no permission of any kind, and they
 run as the app: a session a Shortcut starts appears in the menu with a Stop
 button, and the stop shortcut ends it, exactly as if you had clicked the row.
 
+**In-app updates (Sparkle 2).** The menu bar and **Settings → General → Updates**
+check GitHub Releases for EdDSA-signed updates (`appcast.xml`) and prompt before
+installing, so an update never silently terminates a live session. Automatic
+checks can be toggled off there at any time. Because an in-place app update
+replaces the bundle while the root background service keeps running, restart
+your Mac (or run `keepy-uppy reset && keepy-uppy setup`) afterwards so the
+background daemon updates too.
+

@@ -19,6 +19,8 @@ final class SettingsSearchTests: XCTestCase {
         XCTAssertEqual(tabFor("usr local bin"), .advanced)
         XCTAssertEqual(tabFor("weekdays"), .triggers, "the scheduled trigger")
         XCTAssertEqual(tabFor("root"), .general, "why it wants a daemon")
+        XCTAssertEqual(tabFor("sparkle"), .general, "in-app auto-updater")
+        XCTAssertEqual(tabFor("auto-update"), .general)
     }
 
     func testMatchingIsCaseAndDiacriticInsensitiveAndOnSubstrings() {

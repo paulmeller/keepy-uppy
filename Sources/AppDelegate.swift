@@ -34,6 +34,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// here can do something the menu cannot.
     let hotKeys = HotKeyCenter()
 
+    /// Sparkle 2 auto-updater, inactive under `xcodebuild test` so tests never
+    /// touch the network or show update sheets.
+    let updater = UpdateService()
+
     private var subscriptions: Set<AnyCancellable> = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {

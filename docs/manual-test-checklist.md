@@ -172,6 +172,7 @@ and it covers Ethernet on the same network as well.
 - [ ] Settings → Triggers → "Battery is charged": adding a rule (e.g., at 80% or 100%) fires once plugged in and charged (or when macOS reports `Is Charged`), and does not fire on battery power even at 100%
 - [ ] `keepy-uppy on --while-battery-charged 100` (and `80`) refuses when on battery or below threshold, starts when plugged in and charged, and ends when unplugged
 - [ ] Settings → Safety & Guards → Battery → "Resume automatically when charged": after a real low-battery stop, plugging in and charging to the chosen threshold restores the stopped session(s) once awake, while manually starting or stopping a session before it finishes charging cancels the pending resume
+- [ ] Menu bar → "Check for Updates…" and Settings → General → Updates: Sparkle checks the signed `appcast.xml` on GitHub Releases, surfaces the update window on top of other apps, and toggles automatic checks cleanly
 
 **Menu-bar app session control:**
 - [ ] Menu "Start… → Indefinitely" keeps the Mac awake with the lid closed; quitting the app ends that session (clientBound) and sleep resumes

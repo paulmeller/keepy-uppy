@@ -104,6 +104,8 @@ struct SettingsIndexEntry: Equatable {
 let settingsIndex: [SettingsIndexEntry] = [
     .init(title: "Launch at login", tab: .general,
           keywords: ["startup", "login item", "boot", "start automatically"]),
+    .init(title: "Updates", tab: .general,
+          keywords: ["update", "auto-update", "sparkle", "upgrade", "new version", "check for updates"]),
     .init(title: "Background services", tab: .general,
           keywords: ["daemon", "agent", "enable", "root", "privileged", "helper", "install"]),
     .init(title: "Default session", tab: .general,

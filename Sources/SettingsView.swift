@@ -89,6 +89,9 @@ struct SettingsView: View {
     /// connection, poll it forever, and report on the health of something no
     /// other part of the app is using.
     let daemon: DaemonConnection
+    /// Passed straight through to `GeneralSettingsTab` as a plain `let` (not
+    /// `@ObservedObject`) for `daemon`'s reason: only that tab observes it.
+    let updater: UpdateService
 
     /// The window rules a settings window is expected to follow, and which
     /// SwiftUI does not apply on its own.
@@ -266,7 +269,7 @@ struct SettingsView: View {
         } detail: {
             Group {
                 switch selectedTab.wrappedValue {
-                case .general: GeneralSettingsTab()
+                case .general: GeneralSettingsTab(updater: updater)
                 case .triggers: TriggersSettingsTab()
                 case .display: DisplaySettingsTab()
                 case .safety: SafetySettingsTab()
@@ -325,6 +328,7 @@ struct SettingsView: View {
 // MARK: - General
 
 struct GeneralSettingsTab: View {
+    @ObservedObject var updater: UpdateService
     @StateObject private var onboarding = OnboardingService()
     @State private var launchAtLoginEnabled = LoginItemService.status() == .enabled
     @AppStorage(DefaultSessionKindPreference.key, store: PreferencesSuite.defaults)
@@ -357,6 +361,22 @@ struct GeneralSettingsTab: View {
                             try? enabled ? LoginItemService.register() : LoginItemService.unregister()
                         }
                 }
+            }
+
+            Section {
+                Toggle(UpdateFeed.automaticChecksTitle, isOn: $updater.automaticallyChecksForUpdates)
+                HStack {
+                    Spacer()
+                    Button(UpdateFeed.checkForUpdatesMenuTitle) {
+                        updater.checkForUpdates()
+                    }
+                    .disabled(!updater.canCheckForUpdates)
+                }
+            } header: {
+                Text("Updates")
+            } footer: {
+                Text(UpdateFeed.updatesFootnote)
+                    .settingsFootnote()
             }
 
             Section {

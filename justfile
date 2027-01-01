@@ -177,6 +177,58 @@ notarize: bump export
     # the artifact was fine and the recipe reported failure.
     echo "shipped $(plutil -extract CFBundleShortVersionString raw "{{export_path}}/{{app_name}}.app/Contents/Info.plist") ($(plutil -extract CFBundleVersion raw "{{export_path}}/{{app_name}}.app/Contents/Info.plist"))"
 
+# Generate a Sparkle EdDSA-signed appcast.xml for a notarized DMG, ready to
+# upload alongside Keepy.Uppy.dmg on GitHub Releases: `just appcast v0.1.9`.
+#
+# Uses the `keepy-uppy` EdDSA key stored in your macOS Keychain (or pass
+# `KEEPY_UPPY_SPARKLE_KEY_FILE=/path/to/key` for CI / headless signing).
+appcast tag:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dmg="{{dmg_path}}"
+    app="{{export_path}}/{{app_name}}.app"
+    test -f "$dmg" || { echo "missing $dmg — run 'just notarize' first"; exit 1; }
+    test -d "$app" || { echo "missing $app — run 'just notarize' first"; exit 1; }
+    sign_update="{{derived_data}}/SourcePackages/artifacts/sparkle/Sparkle/bin/sign_update"
+    test -x "$sign_update" || { echo "missing $sign_update — run 'just generate' and resolve packages"; exit 1; }
+
+    short_version="$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")"
+    build_number="$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")"
+    min_os="$(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist")"
+    pub_date="$(LC_ALL=C date -u '+%a, %d %b %Y %H:%M:%S +0000')"
+    url="https://github.com/paulmeller/keepy-uppy/releases/download/{{tag}}/Keepy.Uppy.dmg"
+    notes_url="https://github.com/paulmeller/keepy-uppy/releases/tag/{{tag}}"
+
+    if [ -n "${KEEPY_UPPY_SPARKLE_KEY_FILE:-}" ]; then
+        sig_attrs="$("$sign_update" --ed-key-file "$KEEPY_UPPY_SPARKLE_KEY_FILE" "$dmg")"
+    else
+        sig_attrs="$("$sign_update" --account keepy-uppy "$dmg")"
+    fi
+
+    out="{{derived_data}}/appcast.xml"
+    cat > "$out" <<EOF
+    <?xml version="1.0" encoding="utf-8"?>
+    <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" xmlns:dc="http://purl.org/dc/elements/1.1/">
+      <channel>
+        <title>Keepy Uppy Updates</title>
+        <link>https://github.com/paulmeller/keepy-uppy</link>
+        <description>Signed release updates for Keepy Uppy.</description>
+        <language>en</language>
+        <item>
+          <title>Keepy Uppy ${short_version}</title>
+          <pubDate>${pub_date}</pubDate>
+          <sparkle:version>${build_number}</sparkle:version>
+          <sparkle:shortVersionString>${short_version}</sparkle:shortVersionString>
+          <sparkle:minimumSystemVersion>${min_os}</sparkle:minimumSystemVersion>
+          <sparkle:releaseNotesLink>${notes_url}</sparkle:releaseNotesLink>
+          <enclosure url="${url}" ${sig_attrs} type="application/octet-stream" />
+        </item>
+      </channel>
+    </rss>
+    EOF
+    echo "wrote $out for ${short_version} (${build_number})"
+    echo "upload both $dmg (as Keepy.Uppy.dmg) and $out to release {{tag}}"
+
 # Point the Homebrew cask at a release that is already published:
 # `just cask v0.1.1`.
 #

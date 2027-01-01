@@ -24,5 +24,11 @@
     <true/>
     <key>NSHumanReadableCopyright</key>
     <string>Keepy Uppy</string>
+    <key>SUFeedURL</key>
+    <string>https://github.com/paulmeller/keepy-uppy/releases/latest/download/appcast.xml</string>
+    <key>SUPublicEDKey</key>
+    <string>SKu0g7oJo7eyIXQ+XfsaaCf7CMo06Xqd1FeUb/HLOA8=</string>
+    <key>SUEnableAutomaticChecks</key>
+    <true/>
 </dict>
 </plist>
