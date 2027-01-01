@@ -174,6 +174,24 @@ struct MenuContent: View {
         }
     }
 
+    /// What is about to happen by itself, and nothing when nothing is. Each line
+    /// decides that for itself in `SessionDisplay.swift`.
+    @ViewBuilder
+    private func telemetryRows(_ telemetry: DaemonTelemetry, now: Date) -> some View {
+        if let line = menuBatteryHeadroomLine(telemetry, sessionsAreLive: !daemon.sessions.isEmpty) {
+            Text(line)
+        }
+        if let line = menuPendingResumeLine(telemetry) {
+            Text(line)
+            Button(menuCancelPendingResumeLabel) {
+                Task { await daemon.cancelPendingResume() }
+            }
+        }
+        if let line = menuTriggersPausedLine(telemetry, now: now) {
+            Text(line)
+        }
+    }
+
     var body: some View {
         let now = Date()
 
@@ -230,6 +248,8 @@ struct MenuContent: View {
                     safetyStops = updated
                 }
             }
+
+            if let telemetry = daemon.telemetry { telemetryRows(telemetry, now: now) }
         }
 
         if daemon.isConnected && !daemon.sessions.isEmpty {

@@ -275,6 +275,26 @@ let agentPlistName = "au.com.workwireless.keepy-uppy.agent.plist"
     /// it is about to explain, never on any timer, and only after
     /// `DaemonCapability` has cleared the daemon. See that type and that method.
     func recentSafetyStops(reply: @escaping (Data?, String?) -> Void)
+
+    /// Replies with a JSON-encoded `DaemonTelemetry`. Takes no argument, touches
+    /// no session, and changes nothing.
+    ///
+    /// **The one gated verb that is polled**, which is the thing the two above
+    /// rule out for themselves. An older daemon drops the connection, and every
+    /// `clientBound` session with it, when sent this, so a client may only send
+    /// it on a connection whose `version(reply:)` has already cleared
+    /// `DaemonCapability`. `GatedVerbTracker` is where the app keeps to that.
+    func telemetrySnapshot(reply: @escaping (Data?, String?) -> Void)
+
+    /// Forgets the calling user's sessions that are waiting for the battery to
+    /// recover, so they will not start again by themselves. Other users' stay
+    /// queued. Replies `false` if there were none.
+    ///
+    /// Scoped to the user rather than the client, as `stopSession` already
+    /// scopes the same cancellation: the queue is shown as one line, and may
+    /// hold sessions from the menu, a terminal and a trigger at once. It only
+    /// ever lets this Mac sleep.
+    func cancelPendingResume(reply: @escaping (Bool, String?) -> Void)
 }
 
 // MARK: - How a version is written
@@ -433,12 +453,15 @@ enum DaemonCapability {
         case recentSafetyStops
         /// Plan 8 Task 8.
         case changeSessionPower
+        case telemetrySnapshot
+        case cancelPendingResume
 
         /// Exhaustive on purpose: see `Verb`'s own comment.
         var introducedInBuild: Int {
             switch self {
             case .recentSafetyStops: return 4
             case .changeSessionPower: return 5
+            case .telemetrySnapshot, .cancelPendingResume: return 21
             }
         }
     }

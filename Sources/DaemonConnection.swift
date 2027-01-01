@@ -37,6 +37,12 @@ final class DaemonConnection: ObservableObject {
     /// *live* session and would otherwise outlive the thing it describes.
     @Published private(set) var powerRequestNote: String?
 
+    /// Battery headroom, cooldowns and pending resumes, as of the last poll.
+    /// Nil while disconnected, and for good against a service too old to say.
+    @Published private(set) var telemetry: DaemonTelemetry?
+
+    private var gatedVerbs = GatedVerbTracker()
+
     private var connection: NSXPCConnection?
     private var pollTimer: Timer?
     private var reconnectTask: Task<Void, Never>?
@@ -109,6 +115,8 @@ final class DaemonConnection: ObservableObject {
         guard let current = connection, current === failed else { return }
         connection = nil
         isConnected = false
+        telemetry = nil
+        gatedVerbs.disconnected()
         // Interruption leaves the connection object alive; dropping the
         // reference without invalidating would leak it. Invalidating may
         // re-enter this method via `invalidationHandler`, which the guard
@@ -183,7 +191,53 @@ final class DaemonConnection: ObservableObject {
         // running it is stale, and a stale explanation on an idle menu is worse
         // than none.
         if list.isEmpty { powerRequestNote = nil }
+        // Last, and not part of the answer: everything this method promises has
+        // been read by now, whatever becomes of the extra.
+        await refreshTelemetry()
         return true
+    }
+
+    private func refreshTelemetry() async {
+        let reply: Data?? = await callGated(.telemetrySnapshot) { proxy, reply in
+            proxy.telemetrySnapshot { data, _ in reply(data) }
+        }
+        let latest = reply.flatMap { $0 }.flatMap {
+            try? JSONDecoder().decode(DaemonTelemetry.self, from: $0)
+        }
+        // Publishing an unchanged value would redraw an open menu every poll.
+        if latest != telemetry { telemetry = latest }
+    }
+
+    /// Sends a verb an older service may not have, once the service on *this*
+    /// connection has been cleared for it (`GatedVerbTracker`). Nil if it was
+    /// not sent, or got no answer.
+    private func callGated<T>(
+        _ verb: DaemonCapability.Verb,
+        _ send: @escaping (HelperProtocol, @escaping (T) -> Void) -> Void
+    ) async -> T? {
+        if gatedVerbs.nextStep(for: verb) == .askTheVersionFirst {
+            let asked = connection
+            // The reconnect may have happened while waiting, in which case this
+            // describes a service that is no longer the one being talked to.
+            guard let reply = await version(), asked === connection else { return nil }
+            gatedVerbs.connected(toVersion: reply)
+        }
+        guard gatedVerbs.nextStep(for: verb) == .send,
+              let version = gatedVerbs.currentVersion else { return nil }
+        let result: T? = await call(send)
+        gatedVerbs.record(verb, sentTo: version, answered: result != nil)
+        return result
+    }
+
+    /// Stops this user's sessions from starting again by themselves once the
+    /// battery recovers.
+    @discardableResult
+    func cancelPendingResume() async -> Bool {
+        let cancelled: Bool? = await callGated(.cancelPendingResume) { proxy, reply in
+            proxy.cancelPendingResume { ok, _ in reply(ok) }
+        }
+        await refresh()
+        return cancelled ?? false
     }
 
     /// The `Session` this app asks the daemon to start — the *request*, whose

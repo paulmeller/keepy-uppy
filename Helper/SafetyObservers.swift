@@ -6,6 +6,7 @@ import IOKit
 protocol SafetyObserving {
     func thermalLevel() -> ThermalLevel
     func batteryState() -> BatteryState
+    func secondsUntilBatteryEmpty() -> TimeInterval?
     func isLidClosed() -> Bool
 }
 
@@ -21,6 +22,8 @@ struct SystemSafetyObserver: SafetyObserving {
     }
 
     func batteryState() -> BatteryState { PowerControl.batteryState() }
+
+    func secondsUntilBatteryEmpty() -> TimeInterval? { PowerControl.secondsUntilBatteryEmpty() }
 
     /// AppleClamshellState on IOPMrootDomain reports whether the lid is
     /// actually shut — the genuinely dangerous configuration, where the

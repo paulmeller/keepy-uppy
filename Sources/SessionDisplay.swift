@@ -1432,6 +1432,55 @@ func menuShowsLidCaveat(alongside powerRequestNote: String?) -> Bool {
     return !note.contains(SessionPowerSkew.Axis.wakeMode.describes)
 }
 
+// MARK: - What the background service can see right now
+
+/// "2h 15m", "45m", "2m 40s", "30s". Two units at most and none that are zero,
+/// so a caller that does not want seconds passes a whole number of minutes.
+func compactDurationText(_ interval: TimeInterval) -> String {
+    let seconds = Int(max(0, interval))
+    let units = seconds >= 3_600
+        ? [(seconds / 3_600, "h"), (seconds % 3_600 / 60, "m")]
+        : [(seconds / 60, "m"), (seconds % 60, "s")]
+    let shown = units.filter { $0.0 > 0 }.map { "\($0.0)\($0.1)" }
+    return shown.isEmpty ? "0s" : shown.joined(separator: " ")
+}
+
+/// How long the battery guard will let what is running go on. Nil with nothing
+/// running, since there is then nothing for the guard to stop.
+func menuBatteryHeadroomLine(_ telemetry: DaemonTelemetry, sessionsAreLive: Bool) -> String? {
+    guard sessionsAreLive, telemetry.powerSource == .battery,
+          let percentage = telemetry.batteryPercentage,
+          let cutoff = telemetry.effectiveBatteryCutoff,
+          let minutes = telemetry.estimatedMinutesUntilBatteryCutoff else { return nil }
+    let left = minutes > 0 ? "~\(compactDurationText(TimeInterval(minutes * 60)))" : "under a minute"
+    return "Battery \(percentage)% · \(left) before \(cutoff)% guard"
+}
+
+func menuPendingResumeLine(_ telemetry: DaemonTelemetry) -> String? {
+    guard telemetry.pendingResumeCount > 0,
+          let threshold = telemetry.pendingResumeThreshold else { return nil }
+    let now = telemetry.batteryPercentage.map { " (\($0)% now)" } ?? ""
+    return "Paused for low battery — resumes at \(threshold)% on AC\(now)"
+}
+
+let menuCancelPendingResumeLabel = "Cancel Auto-Resume"
+
+func menuTriggersPausedLine(_ telemetry: DaemonTelemetry, now: Date) -> String? {
+    guard let until = telemetry.triggersSuppressedUntil, until > now,
+          let reason = telemetry.suppressionReason else { return nil }
+    // Rounded up, so the last second reads "1s" rather than "0s".
+    let left = compactDurationText(until.timeIntervalSince(now).rounded(.up))
+    return "Triggers paused for \(left) (\(safetyCooldownName(reason)))"
+}
+
+private func safetyCooldownName(_ reason: SafetyReason) -> String {
+    switch reason {
+    case .thermal: return "overheating cooldown"
+    case .lowBattery: return "low battery cooldown"
+    case .maxDuration: return "time limit cooldown"
+    }
+}
+
 // MARK: - The stored default session kind
 
 /// The preference the General pane writes, the menu reads and the hot key reads

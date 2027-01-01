@@ -172,7 +172,8 @@ struct SafetyInputs {
 struct SafetyEngine {
     var config: SafetyConfig
     private var pendingWarning: (reason: SafetyReason, actAt: Date)?
-    private var suppressionReason: SafetyReason?
+    private(set) var suppressionReason: SafetyReason?
+    private var thermalHistory = ThermalHistory()
     /// When the triggering condition most recently began looking recovered.
     /// Reset to nil whenever conditions breach again, so a still-active (or
     /// flapping-just-below-recovery) condition can never accumulate a stale
@@ -210,7 +211,17 @@ struct SafetyEngine {
     /// are always allowed; this only gates automation (spec §7).
     var triggersSuppressed: Bool { suppressionReason != nil }
 
+    /// When the cooldown runs out, if nothing breaches again first. Nil while
+    /// the condition that caused it persists: the clock has not started.
+    var triggersSuppressedUntil: Date? {
+        guard suppressionReason != nil else { return nil }
+        return recoveredSince?.addingTimeInterval(config.cooldown)
+    }
+
+    var thermalTrend: ThermalTrend { thermalHistory.trend }
+
     mutating func evaluate(_ inputs: SafetyInputs) -> SafetyOutcome {
+        thermalHistory.record(inputs.thermal, at: inputs.now)
         advanceBatteryClock(inputs)
         releaseSuppressionIfClear(inputs)
 

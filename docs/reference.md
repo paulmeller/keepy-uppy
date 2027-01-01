@@ -387,6 +387,23 @@ a stray click can. `keepy-uppy mode` goes both ways, and it's also where to
 change a session that's holding the screen on, since no single mode both holds
 the screen and survives a shut lid.
 
+**It tells you what's about to happen by itself.** Three lines appear only while
+they apply:
+
+- `Battery 64% · ~2h 15m before 15% guard`, on battery with a session running.
+  It's macOS's own estimate, scaled to the point where the battery guard steps
+  in, and it's missing for the first few minutes after unplugging because macOS
+  doesn't have one yet.
+- `Paused for low battery — resumes at 100% on AC (82% now)`, while "Resume
+  automatically when charged" has sessions of yours waiting. **Cancel
+  Auto-Resume** beneath it drops them.
+- `Triggers paused for 2m 40s (overheating cooldown)`, after a guard has stopped
+  sessions and the cause has cleared. Triggers can't start anything until it
+  runs out; you still can.
+
+They come from the background service, so they don't appear until it's as new as
+the app.
+
 **Three notifications, all off until you turn one on:** when nothing of yours is
 keeping this Mac awake any more, when a trigger starts a session, and when a
 safety guard stops your sessions. The app is what announces them, so a session

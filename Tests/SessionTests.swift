@@ -468,6 +468,15 @@ final class SessionOverXPCTransportTests: XCTestCase {
             reply(true, "\(sessionID)|\(Self.echo(power))")
         }
 
+        /// Encoded the way `HelperService.telemetrySnapshot` encodes it.
+        var telemetryReply: DaemonTelemetry?
+
+        func telemetrySnapshot(reply: @escaping (Data?, String?) -> Void) {
+            reply(telemetryReply.flatMap { try? JSONEncoder().encode($0) }, nil)
+        }
+
+        func cancelPendingResume(reply: @escaping (Bool, String?) -> Void) { reply(true, nil) }
+
         func stopAllSessions(all: Bool, reply: @escaping (Int, String?) -> Void) { reply(0, "unused") }
         func listSessions(reply: @escaping (Data?, String?) -> Void) { reply(nil, "unused") }
         func renewLease(_ sessionID: String, until: Date, reply: @escaping (Bool, String?) -> Void) { reply(false, "unused") }
@@ -719,6 +728,48 @@ final class SessionOverXPCTransportTests: XCTestCase {
         XCTAssertFalse(decodeFailed, "the reply did not decode as [SafetyStopRecord] at all")
         XCTAssertEqual(received, sent,
                        "a safety stop record did not survive the XPC round trip intact")
+    }
+
+    func testTelemetryAndTheCancelReplySurviveARealXPCRoundTrip() {
+        let sent = DaemonTelemetry(
+            batteryPercentage: 64, powerSource: .battery, isCharged: false,
+            effectiveBatteryCutoff: 15, estimatedMinutesUntilBatteryCutoff: 135,
+            thermalLevel: .serious, thermalTrend: .rising, lidClosed: true,
+            triggersSuppressedUntil: Date(timeIntervalSinceReferenceDate: 800_000_000),
+            suppressionReason: .thermal, pendingResumeCount: 2, pendingResumeThreshold: 80)
+
+        let listener = NSXPCListener.anonymous()
+        let delegate = ListenerDelegate()
+        delegate.exported.telemetryReply = sent
+        listener.delegate = delegate
+        listener.resume()
+        defer { listener.invalidate() }
+
+        let connection = NSXPCConnection(listenerEndpoint: listener.endpoint)
+        connection.remoteObjectInterface = NSXPCInterface(with: HelperProtocol.self)
+        connection.resume()
+        defer { connection.invalidate() }
+
+        let proxy = connection.remoteObjectProxyWithErrorHandler { error in
+            XCTFail("XPC error: \(error.localizedDescription)")
+        } as? HelperProtocol
+
+        let telemetryReplied = expectation(description: "telemetrySnapshot reply")
+        var received: DaemonTelemetry?
+        proxy?.telemetrySnapshot { data, _ in
+            received = data.flatMap { try? JSONDecoder().decode(DaemonTelemetry.self, from: $0) }
+            telemetryReplied.fulfill()
+        }
+        let cancelReplied = expectation(description: "cancelPendingResume reply")
+        var cancelled: Bool?
+        proxy?.cancelPendingResume { ok, _ in
+            cancelled = ok
+            cancelReplied.fulfill()
+        }
+        wait(for: [telemetryReplied, cancelReplied], timeout: 10)
+
+        XCTAssertEqual(received, sent)
+        XCTAssertEqual(cancelled, true)
     }
 }
 

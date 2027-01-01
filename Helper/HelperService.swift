@@ -292,4 +292,18 @@ final class HelperService: NSObject, HelperProtocol {
         }
         reply(data, nil)
     }
+
+    func telemetrySnapshot(reply: @escaping (Data?, String?) -> Void) {
+        connectionProven()
+        guard let data = try? JSONEncoder().encode(runtime.telemetry(forUserID: userID)) else {
+            return reply(nil, "encoding failure")
+        }
+        reply(data, nil)
+    }
+
+    func cancelPendingResume(reply: @escaping (Bool, String?) -> Void) {
+        connectionProven()
+        let cancelled = runtime.cancelPendingResume(forUserID: userID)
+        reply(cancelled, cancelled ? nil : "nothing is waiting to resume")
+    }
 }

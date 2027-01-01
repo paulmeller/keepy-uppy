@@ -152,11 +152,13 @@ final class SessionPowerSkewOverXPCTests: XCTestCase {
         func registerAsAgent(reply: @escaping (Bool, String?) -> Void) { reply(false, "unused") }
         func currentState(reply: @escaping (Bool) -> Void) { reply(false) }
         func version(reply: @escaping (String) -> Void) { reply("0.1.0") }
-        /// A daemon of this vintage has neither of these verbs at all — but
+        /// A daemon of this vintage has none of these verbs at all — but
         /// conformance is complete or nothing compiles, so they reply the way a
-        /// failure would. Nothing in this file sends either; the bare `"0.1.0"`
-        /// above is what a client of this vintage is gated on, for both.
+        /// failure would. Nothing in this file sends any; the bare `"0.1.0"`
+        /// above is what a client of this vintage is gated on, for all of them.
         func recentSafetyStops(reply: @escaping (Data?, String?) -> Void) { reply(nil, "unused") }
+        func telemetrySnapshot(reply: @escaping (Data?, String?) -> Void) { reply(nil, "unused") }
+        func cancelPendingResume(reply: @escaping (Bool, String?) -> Void) { reply(false, "unused") }
         func changeSessionPower(_ sessionID: String, powerJSON: Data,
                                 reply: @escaping (Bool, String?) -> Void) { reply(false, "unused") }
     }

@@ -17,7 +17,8 @@ enum SleepState: Equatable {
     case unknown
 }
 
-enum PowerSource: Equatable {
+/// The raw values are a wire format: `DaemonTelemetry` carries one.
+enum PowerSource: String, Equatable, Codable {
     case battery
     case acPower
     case unknown
@@ -133,6 +134,17 @@ enum PowerControl {
         }
         // No battery (desktop Mac): report AC without a percentage.
         return BatteryState(percentage: nil, source: .acPower, isCharged: false)
+    }
+
+    /// macOS's estimate of how long until the battery is empty, in seconds.
+    static func secondsUntilBatteryEmpty() -> TimeInterval? {
+        knownTimeRemaining(IOPSGetTimeRemainingEstimate())
+    }
+
+    /// IOKit answers "still working it out" and "plugged in" with negative
+    /// numbers, which must not reach anything that does arithmetic.
+    static func knownTimeRemaining(_ estimate: CFTimeInterval) -> TimeInterval? {
+        estimate >= 0 ? estimate : nil
     }
 
     /// Pure half, split out so battery logic is testable without hardware.

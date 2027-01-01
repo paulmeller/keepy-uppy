@@ -595,6 +595,30 @@ final class DaemonRuntime {
         queue.sync { safetyStops.records(asOf: Date()) }
     }
 
+    /// Battery, temperature and lid are read now rather than remembered from
+    /// the last tick, so the menu never shows a figure up to five seconds old
+    /// beside a battery icon that is not.
+    func telemetry(forUserID userID: UInt32) -> DaemonTelemetry {
+        queue.sync {
+            DaemonTelemetry(battery: observer.batteryState(),
+                            secondsUntilEmpty: observer.secondsUntilBatteryEmpty(),
+                            thermalLevel: observer.thermalLevel(),
+                            lidClosed: observer.isLidClosed(),
+                            safety: safety, pendingResume: pendingResume, userID: userID)
+        }
+    }
+
+    /// Reports whether this user had anything waiting.
+    func cancelPendingResume(forUserID userID: UInt32) -> Bool {
+        queue.sync {
+            let before = pendingResume.pending.count
+            pendingResume.cancel(ownerUID: userID)
+            let cancelled = before - pendingResume.pending.count
+            helperLogger.log("Cancelled \(cancelled) pending low-battery resume(s) for uid \(userID)")
+            return cancelled > 0
+        }
+    }
+
     /// Whether the daemon is holding the Mac awake by **either** mechanism —
     /// what the menu bar's balloon and `keepy-uppy status` report.
     ///
