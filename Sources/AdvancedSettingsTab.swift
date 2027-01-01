@@ -143,6 +143,8 @@ struct AdvancedSettingsTab: View {
                 }
             }
 
+            RemoteCockpitSettingsSection()
+
             // Last, and the only section here nobody sets anything in. The two
             // above are things you come to this tab to *do*, once; this is
             // where you look when something has already gone wrong, and a pane

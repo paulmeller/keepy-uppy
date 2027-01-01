@@ -94,3 +94,15 @@ extension KeychainSecretStore: AlertSecretStoring {
         try write(secret.isEmpty ? nil : JSONEncoder().encode(secret), account(provider))
     }
 }
+
+extension KeychainSecretStore: RemoteCockpitTokenStoring {
+    private static let cockpitAccount = "remote-cockpit.token"
+
+    func cockpitToken() throws -> String? {
+        try read(Self.cockpitAccount).flatMap { String(data: $0, encoding: .utf8) }
+    }
+
+    func saveCockpitToken(_ token: String) throws {
+        try write(Data(token.utf8), Self.cockpitAccount)
+    }
+}

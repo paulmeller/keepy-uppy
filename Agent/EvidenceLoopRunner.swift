@@ -60,6 +60,7 @@ final class EvidenceLoopRunner {
     private var completionTracker = SessionCompletionTracker(ownerUID: getuid())
     private let completionNotifier = SessionCompletionNotifier()
     private var alertTracker = AlertTracker(ownerUID: getuid())
+    private lazy var cockpit = RemoteCockpitServer(actions: self)
     /// Non-reentrancy guard for `tick()`. See `start()`.
     private var isTicking = false
 
@@ -121,6 +122,9 @@ final class EvidenceLoopRunner {
     }
 
     private func tick() async {
+        // Before anything that can return early: turning it off has to work
+        // while the background service is away.
+        await cockpit.update(to: RemoteCockpitStore.load(), now: Date())
         guard let sessions = await connection.listSessions() else {
             // The connection is unusable (`listSessions` returning nil is
             // also what tears it down, in `DaemonConnection.call`). Drop the
@@ -264,4 +268,29 @@ final class EvidenceLoopRunner {
             completionNotifier.send(event, config: config)
         }
     }
+}
+
+/// What the remote cockpit's buttons do.
+extension EvidenceLoopRunner: RemoteCockpitActions {
+    func cockpitStatus() async -> RemoteCockpitStatus? {
+        guard let sessions = await connection.listSessions() else { return nil }
+        let userID = UInt32(getuid())
+        return RemoteCockpitStatus(sessions: sessions, telemetry: await connection.telemetry(),
+                                   owner: ClientRole.agent.clientID(forUserID: userID), userID: userID)
+    }
+
+    func cockpitStart(_ length: RemoteCockpitLength) async -> String? {
+        let now = Date()
+        // `.manual`, because a person pressed a button: a safety cooldown holds
+        // back triggers and not them.
+        let session = Session(id: UUID(), kind: length.sessionKind(now: now),
+                              owner: ClientID(rawValue: "agent"), ownerUID: 0,
+                              persistence: .detached, origin: .manual, startedAt: now,
+                              triggerID: nil, wakeMode: .clamshell, keepsDisksAwake: false)
+        return await connection.startSession(session).error
+    }
+
+    func cockpitStop(_ id: UUID) async -> String? { await connection.stopSession(id) }
+
+    func cockpitSleepNow() async -> Int? { await connection.stopEverySession() }
 }

@@ -21,6 +21,8 @@ targets:
       # Settings saves the alert credentials and sends the test alert.
       - path: Agent/AlertSender.swift
       - path: Agent/KeychainSecretStore.swift
+      # So that Settings shows the address the agent will choose.
+      - path: Agent/InterfaceAddresses.swift
       - Resources/Assets.xcassets
       - path: Launchd/au.com.workwireless.keepy-uppy.helper.plist
         buildPhase:
@@ -61,6 +63,8 @@ targets:
       # made to the agent's code.
       - sdk: SystemConfiguration.framework
       - sdk: Security.framework
+      # THIS TARGET ONLY. Draws the remote cockpit's QR code.
+      - sdk: CoreImage.framework
       # THIS TARGET ONLY. The app holds the notification centre because it has
       # the UI that can ask for the grant, the run loop that can present, and a
       # lifetime the user understands; the agent would be a *second*,
@@ -176,6 +180,9 @@ targets:
       - sdk: CoreGraphics.framework
       # The alert credentials, in this user's Keychain.
       - sdk: Security.framework
+      # THIS TARGET ONLY. The remote cockpit listens here and nowhere else;
+      # the root helper must never open a port.
+      - sdk: Network.framework
       - sdk: IOKit.framework
       # See the matching entry on the `Keepy Uppy` target: the observers
       # compile into both, so a framework they import belongs on both.

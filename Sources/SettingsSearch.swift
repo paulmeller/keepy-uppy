@@ -40,7 +40,7 @@ enum SettingsTab: String, CaseIterable, Identifiable, Hashable {
         case .safety:
             return "When the background service ends a session no matter what asked for it — too hot, too low on battery, or running too long."
         case .advanced:
-            return "The command line on your PATH, keyboard shortcuts, and what to quote in a bug report."
+            return "The command line on your PATH, keyboard shortcuts, checking on this Mac from your phone, and what to quote in a bug report."
         }
     }
 
@@ -149,6 +149,8 @@ let settingsIndex: [SettingsIndexEntry] = [
           keywords: ["cli", "path", "terminal", "usr local bin", "symlink", "keepy-uppy command"]),
     .init(title: "Keyboard shortcuts", tab: .advanced,
           keywords: ["hot key", "hotkey", "shortcut", "keystroke", "binding"]),
+    .init(title: remoteCockpitTitle, tab: .advanced,
+          keywords: ["tailscale", "phone", "web page", "browser", "qr code", "token", "port", "remote control"]),
     .init(title: "Diagnostics", tab: .advanced,
           keywords: ["log", "version", "debug", "issue", "report a bug", "support"]),
 ]

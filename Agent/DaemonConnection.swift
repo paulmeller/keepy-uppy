@@ -145,6 +145,24 @@ final class DaemonConnection {
         return sessions ?? nil
     }
 
+    /// Nil on success, or why not. The service lets the agent end only what the
+    /// agent started.
+    func stopSession(_ id: UUID) async -> String? {
+        let result: (ok: Bool, error: String?)? = await call { proxy, reply in
+            proxy.stopSession(id.uuidString) { ok, error in reply((ok: ok, error: error)) }
+        }
+        guard let result else { return "not connected" }
+        return result.ok ? nil : result.error ?? "unknown"
+    }
+
+    /// Ends every session on this Mac, whoever started it, and forgets any
+    /// waiting for the battery. Nil when the service cannot be reached.
+    func stopEverySession() async -> Int? {
+        await call { proxy, reply in
+            proxy.stopAllSessions(all: true) { count, _ in reply(count) }
+        }
+    }
+
     /// Sends a verb an older service may not have, once the service on *this*
     /// connection has been cleared for it, as the app's own client does. It
     /// matters more here: losing the agent's connection ends every session whose
