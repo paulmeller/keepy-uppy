@@ -193,12 +193,19 @@ and it covers Ethernet on the same network as well.
 - [ ] A session started via `keepy-uppy on --for 2h` (detached) is NOT ended by quitting the menu-bar app, and appears in the menu's session list with the right remaining time
 - [ ] Quitting the app while it owns an active session ends that session (no prompt); sessions owned by other clients (CLI, other logins) are left running
 
+**The menu bar icon and the Triggers submenu:**
+
+- [ ] With "Show countdown in menu bar" on, a one-hour session shows the time left beside the icon and it falls by a minute at a time. Starting an indefinite session as well removes it
+- [ ] Stop the background service: the icon goes faint without moving or changing shape. VoiceOver reads the icon as `Keepy Uppy — …` in every state
+- [ ] With Settings → Triggers open, switch a rule off in the menu's Triggers submenu: the pane follows at once. Then change a different rule in the pane: the first one stays off
+- [ ] Quick Add in the submenu adds a preset, which then appears ticked above and is no longer offered
+
 **What the menu says is about to happen:**
 
 The copy, the arithmetic and the version gate are unit-tested. The readings and
 the two calls to the daemon are not.
 
-- [ ] On battery with a session running, the menu shows `Battery N% · ~Xh Ym before C% guard` once macOS has an estimate (`pmset -g batt` shows the same percentage and a longer time). It goes when you plug in or stop the session, and C is 5 higher with the lid closed
+- [ ] On battery with a session running, the menu shows `Battery N% · ~Xh Ym before C% stop` once macOS has an estimate (`pmset -g batt` shows the same percentage and a longer time), in quarter hours until the last one. It goes when you plug in or stop the session, and C is 5 higher with the lid closed
 - [ ] After a real low-battery stop with auto-resume on, the menu shows `Paused for low battery — …` and **Cancel Auto-Resume**. Clicking it removes both, and charging to the threshold then starts nothing
 - [ ] After a thermal stop, `Triggers paused for …` appears once the Mac has cooled, and a matching trigger starts once it has gone
 - [ ] **New app, daemon from build 20 or earlier, a menu-started session running:** none of these lines appear and the session survives for at least a minute. The app polls one of these calls, so a gate that failed here would end that session every few seconds

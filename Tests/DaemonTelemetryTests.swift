@@ -245,12 +245,22 @@ final class TelemetryMenuCopyTests: XCTestCase {
 
     func testBatteryHeadroom() {
         XCTAssertEqual(menuBatteryHeadroomLine(telemetry(), sessionsAreLive: true),
-                       "Battery 64% · ~2h 15m before 15% guard")
+                       "Battery 64% · ~2h 15m before 15% stop")
         XCTAssertEqual(menuBatteryHeadroomLine(telemetry(percentage: 15, minutes: 0), sessionsAreLive: true),
-                       "Battery 15% · under a minute before 15% guard")
+                       "Battery 15% · under a minute before 15% stop")
         XCTAssertNil(menuBatteryHeadroomLine(telemetry(source: .acPower), sessionsAreLive: true))
         XCTAssertNil(menuBatteryHeadroomLine(telemetry(minutes: nil), sessionsAreLive: true))
         XCTAssertNil(menuBatteryHeadroomLine(telemetry(cutoff: nil), sessionsAreLive: true))
+    }
+
+    /// To the quarter hour until the last hour, then to the minute.
+    func testBatteryHeadroomIsNoMorePreciseThanTheEstimate() {
+        for (minutes, left) in [(-1, "under a minute"), (0, "under a minute"), (1, "~1m"), (58, "~58m"), (59, "~59m"),
+                                (60, "~1h"), (67, "~1h"), (68, "~1h 15m"), (192, "~3h 15m"), (238, "~4h")] {
+            XCTAssertEqual(menuBatteryHeadroomLine(telemetry(percentage: 100, cutoff: 10, minutes: minutes),
+                                                   sessionsAreLive: true),
+                           "Battery 100% · \(left) before 10% stop", "\(minutes) minutes")
+        }
     }
 
     func testPendingResume() {

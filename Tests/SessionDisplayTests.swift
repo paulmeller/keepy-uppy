@@ -2544,6 +2544,15 @@ final class SettingsPreferenceRoundTripTests: XCTestCase {
                         ?? DefaultKeepDisksAwakePreference.fallback) == true
                 }
             ),
+            // Display — the menu bar countdown.
+            PreferenceUnderTest(
+                name: ShowMenuBarCountdownPreference.key,
+                write: { self.defaults.set(true, forKey: ShowMenuBarCountdownPreference.key) },
+                readsBackWhatWasWritten: {
+                    (self.defaults.object(forKey: ShowMenuBarCountdownPreference.key) as? Bool
+                        ?? ShowMenuBarCountdownPreference.fallback) == true
+                }
+            ),
             // General — the three notification toggles. `true` for all of them,
             // which is the opposite of their fallback, so none can pass by
             // accident.
@@ -2981,6 +2990,125 @@ final class HotKeyCopyTests: XCTestCase {
         XCTAssertTrue(footnote.contains("menu"), footnote)
         XCTAssertTrue(footnote.contains("any app") || footnote.contains("anywhere")
                       || footnote.contains("without"), footnote)
+    }
+}
+
+// MARK: - The menu bar icon and the Triggers submenu
+
+final class MenuBarIconStateTests: XCTestCase {
+    private let t0 = Date(timeIntervalSince1970: 1_000_000)
+
+    private func session(_ kind: SessionKind) -> Session {
+        Session(id: UUID(), kind: kind, owner: ClientID(rawValue: "app-501"), ownerUID: 501,
+                persistence: .clientBound, origin: .manual, startedAt: t0,
+                triggerID: nil, wakeMode: .clamshell, keepsDisksAwake: false)
+    }
+
+    private func countdown(_ kinds: SessionKind...) -> String? {
+        menuBarCountdownText(sessions: kinds.map(session), now: t0)
+    }
+
+    private func inMinutes(_ minutes: Double) -> Date { t0.addingTimeInterval(minutes * 60) }
+
+    func testWhatIsKnownToBeTrueNowDecidesTheState() {
+        func state(_ connected: Bool, _ awake: Bool, _ pending: Int) -> MenuBarIconVisualState {
+            MenuBarIconVisualState(isConnected: connected, keepingAwake: awake, pendingResumeCount: pending)
+        }
+        XCTAssertEqual(state(true, true, 0), .active)
+        XCTAssertEqual(state(true, true, 2), .active)
+        XCTAssertEqual(state(true, false, 0), .idle)
+        XCTAssertEqual(state(true, false, 1), .pausedForResume)
+        XCTAssertEqual(state(false, true, 1), .disconnected, "the last answer before the outage may be stale")
+    }
+
+    func testOnlyAMacHeldAwakeGetsTheFilledIcon() {
+        for style in MenuBarIconStyle.allCases {
+            for state in MenuBarIconVisualState.allCases {
+                XCTAssertEqual(menuBarIconSymbol(style: style, state: state), style.symbol(active: state == .active))
+            }
+        }
+    }
+
+    /// The image is all that reaches the status item, so the dimming and the
+    /// label have to be in it, and dimming must not move or resize the icon.
+    func testTheDimmedIconIsTheSameIconFainter() throws {
+        func strongestAlpha(_ image: NSImage) throws -> CGFloat {
+            let bitmap = try XCTUnwrap(image.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:)))
+            var strongest: CGFloat = 0
+            for x in 0..<bitmap.pixelsWide {
+                for y in 0..<bitmap.pixelsHigh {
+                    strongest = max(strongest, bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0)
+                }
+            }
+            return strongest
+        }
+        for style in MenuBarIconStyle.allCases {
+            let symbol = style.symbol(active: false)
+            let plain = menuBarIconImage(symbol: symbol, isDimmed: false, description: "label")
+            let dimmed = menuBarIconImage(symbol: symbol, isDimmed: true, description: "label")
+            XCTAssertGreaterThan(plain.size.width, 0, "\(symbol) is not a symbol on this macOS")
+            XCTAssertEqual(dimmed.size, plain.size)
+            XCTAssertEqual(dimmed.alignmentRect, plain.alignmentRect)
+            for image in [plain, dimmed] {
+                XCTAssertTrue(image.isTemplate)
+                XCTAssertEqual(image.accessibilityDescription, "label")
+            }
+            XCTAssertGreaterThan(try strongestAlpha(plain), 0.8)
+            XCTAssertEqual(try strongestAlpha(dimmed), 0.45, accuracy: 0.05)
+        }
+    }
+
+    func testVoiceOverIsToldTheStateAndTheTimeLeft() {
+        func label(_ state: MenuBarIconVisualState, _ kinds: SessionKind...) -> String {
+            menuBarIconAccessibilityLabel(state: state, activeSessions: kinds.map(session), now: t0)
+        }
+        XCTAssertEqual(label(.active, .indefinite), "Keepy Uppy — keeping awake")
+        XCTAssertEqual(label(.active, .duration(until: inMinutes(135))), "Keepy Uppy — keeping awake, 2h 15m left")
+        XCTAssertEqual(label(.idle), "Keepy Uppy — idle")
+        XCTAssertEqual(label(.pausedForResume), "Keepy Uppy — paused until charged")
+        XCTAssertEqual(label(.disconnected, .duration(until: inMinutes(5))), "Keepy Uppy — daemon not connected")
+    }
+
+    func testTheCountdownIsToTheLastDeadline() {
+        XCTAssertEqual(countdown(.duration(until: inMinutes(45))), "45m")
+        XCTAssertEqual(countdown(.untilTime(inMinutes(120))), "2h")
+        XCTAssertEqual(countdown(.duration(until: inMinutes(45)), .lease(expires: inMinutes(135)),
+                                 .untilTime(inMinutes(10))), "2h 15m")
+    }
+
+    func testTheCountdownNeverShowsSeconds() {
+        XCTAssertEqual(countdown(.duration(until: inMinutes(45.9))), "45m")
+        XCTAssertEqual(countdown(.duration(until: inMinutes(1))), "1m")
+        XCTAssertEqual(countdown(.duration(until: inMinutes(0.9))), "<1m")
+        XCTAssertEqual(countdown(.duration(until: inMinutes(-1))), "<1m", "about to be ended")
+    }
+
+    func testThereIsNoCountdownUnlessEverythingRunningHasAnEnd() {
+        XCTAssertNil(countdown())
+        XCTAssertNil(countdown(.indefinite))
+        XCTAssertNil(countdown(.whileOnACPower))
+        XCTAssertNil(countdown(.duration(until: inMinutes(45)), .indefinite))
+        XCTAssertNil(countdown(.duration(until: inMinutes(45)), .whileProcessRunning(processName: "claude")))
+    }
+
+    func testTheCountdownIsOffUntilAskedFor() {
+        XCTAssertFalse(ShowMenuBarCountdownPreference.fallback)
+    }
+}
+
+final class MenuTriggersTests: XCTestCase {
+    func testOnlyPresetsNotAlreadyAmongTheRulesAreOffered() {
+        XCTAssertEqual(menuQuickAddPresets(existing: []), SmartTriggerPreset.allCases)
+        var ssh = SmartTriggerPreset.incomingSSH.makeRule()
+        ssh.enabled = false
+        XCTAssertEqual(menuQuickAddPresets(existing: [ssh]), SmartTriggerPreset.allCases.filter { $0 != .incomingSSH },
+                       "a rule that is switched off is ticked back on, not added again")
+        XCTAssertEqual(menuQuickAddPresets(existing: SmartTriggerPreset.allCases.map { $0.makeRule() }), [])
+    }
+
+    func testRulesFromANewerVersionAreNotDenied() {
+        XCTAssertEqual(menuNoTriggersText(unreadableCount: 0), "No triggers configured")
+        XCTAssertNotEqual(menuNoTriggersText(unreadableCount: 1), menuNoTriggersText(unreadableCount: 0))
     }
 }
 

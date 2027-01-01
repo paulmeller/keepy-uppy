@@ -4,11 +4,48 @@ struct MenuBarIcon: View {
     @ObservedObject var daemon: DaemonConnection
     @AppStorage(MenuBarIconStylePreference.key, store: PreferencesSuite.defaults)
     private var styleRaw: String = MenuBarIconStylePreference.defaultRawValue
+    @AppStorage(ShowMenuBarCountdownPreference.key, store: PreferencesSuite.defaults)
+    private var showsCountdown: Bool = ShowMenuBarCountdownPreference.fallback
 
+    /// Rebuilt on every poll, which is also what keeps the countdown current.
     var body: some View {
-        Image(systemName: MenuBarIconStylePreference.style(rawValue: styleRaw)
-            .symbol(active: daemon.keepingAwake))
+        let now = Date()
+        let state = MenuBarIconVisualState(isConnected: daemon.isConnected,
+                                           keepingAwake: daemon.keepingAwake,
+                                           pendingResumeCount: daemon.telemetry?.pendingResumeCount ?? 0)
+        HStack(spacing: 4) {
+            Image(nsImage: menuBarIconImage(
+                symbol: menuBarIconSymbol(style: MenuBarIconStylePreference.style(rawValue: styleRaw), state: state),
+                isDimmed: state == .disconnected,
+                description: menuBarIconAccessibilityLabel(state: state, activeSessions: daemon.sessions, now: now)))
+            if showsCountdown, state == .active,
+               let countdown = menuBarCountdownText(sessions: daemon.sessions, now: now) {
+                Text(countdown).monospacedDigit()
+            }
+        }
     }
+}
+
+/// The glyph, with the dimming and the VoiceOver label in the image itself.
+///
+/// A menu bar label is not drawn by SwiftUI: its image and text are copied to a
+/// status item, and `.opacity` and `.accessibilityLabel` are lost on the way.
+func menuBarIconImage(symbol: String, isDimmed: Bool, description: String) -> NSImage {
+    guard let glyph = NSImage(systemSymbolName: symbol, accessibilityDescription: description) else {
+        return NSImage()
+    }
+    guard isDimmed else { return glyph }
+    let dimmed = NSImage(size: glyph.size, flipped: false) { bounds in
+        glyph.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: 0.45)
+        return true
+    }
+    // The menu bar colours a template by its alpha alone, which is what keeps
+    // this the right shade on any wallpaper.
+    dimmed.isTemplate = true
+    // Or it sits at a different height from the glyph it stands in for.
+    dimmed.alignmentRect = glyph.alignmentRect
+    dimmed.accessibilityDescription = description
+    return dimmed
 }
 
 struct MenuContent: View {
@@ -26,6 +63,8 @@ struct MenuContent: View {
     private var safetyStopData: Data?
     @AppStorage(SessionHistoryStore.key, store: PreferencesSuite.defaults)
     private var sessionHistory: Data?
+    @AppStorage(TriggerStore.key, store: PreferencesSuite.defaults)
+    private var triggerData: Data?
     @AppStorage(DefaultSessionKindPreference.key, store: PreferencesSuite.defaults)
     private var defaultKindRaw: String = DefaultSessionKindPreference.defaultRawValue
     @AppStorage(DefaultWakeModePreference.key, store: PreferencesSuite.defaults)
@@ -365,6 +404,10 @@ struct MenuContent: View {
 
         Divider()
 
+        Menu(menuTriggersTitle) { triggerRows }
+
+        Divider()
+
         Button(UpdateFeed.checkForUpdatesMenuTitle) {
             updater.checkForUpdates()
         }
@@ -389,6 +432,32 @@ struct MenuContent: View {
 
         Button("Quit Keepy Uppy") {
             NSApplication.shared.terminate(nil)
+        }
+    }
+
+    /// Every rule, ticked while it is on, then the presets not yet among them.
+    /// Anything more about a rule is in Settings.
+    @ViewBuilder
+    private var triggerRows: some View {
+        let stored = TriggerStore.decodeStored(triggerData).elements
+        let rules = stored.compactMap(\.rule)
+        if rules.isEmpty {
+            Text(menuNoTriggersText(unreadableCount: stored.unreadableCount))
+        }
+        ForEach(rules) { rule in
+            Toggle(triggerRuleTitle(rule), isOn: Binding(
+                get: { rule.enabled },
+                set: { TriggerStore.setEnabled($0, for: rule.id) }))
+        }
+
+        let presets = menuQuickAddPresets(existing: rules)
+        if !presets.isEmpty {
+            Divider()
+            // A row rather than a `Section` title, which macOS 13 doesn't draw.
+            Text(menuQuickAddTitle)
+            ForEach(presets) { preset in
+                Button(preset.title) { TriggerStore.update { preset.add(to: &$0) } }
+            }
         }
     }
 

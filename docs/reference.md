@@ -390,13 +390,24 @@ a stray click can. `keepy-uppy mode` goes both ways, and it's also where to
 change a session that's holding the screen on, since no single mode both holds
 the screen and survives a shut lid.
 
+**Your triggers are in there too.** The **Triggers** submenu lists every rule
+with a tick beside the ones that are on; click one to switch it. Below them,
+**Quick Add** has the smart presets you haven't added yet. Everything else about a
+trigger is in Settings.
+
+**The icon can count down.** Settings → Display → **Show countdown in menu bar**,
+off by default, puts the time left beside it, to the minute. It only appears while
+every running session has an end time: with an indefinite one running there's
+nothing to count down to. The icon is faint while the app can't reach the
+background service.
+
 **It tells you what's about to happen by itself.** Three lines appear only while
 they apply:
 
-- `Battery 64% · ~2h 15m before 15% guard`, on battery with a session running.
+- `Battery 64% · ~2h 15m before 15% stop`, on battery with a session running.
   It's macOS's own estimate, scaled to the point where the battery guard steps
-  in, and it's missing for the first few minutes after unplugging because macOS
-  doesn't have one yet.
+  in and rounded to a quarter of an hour until the last one. It's missing for the
+  first few minutes after unplugging because macOS doesn't have one yet.
 - `Paused for low battery — resumes at 100% on AC (82% now)`, while "Resume
   automatically when charged" has sessions of yours waiting. **Cancel
   Auto-Resume** beneath it drops them.

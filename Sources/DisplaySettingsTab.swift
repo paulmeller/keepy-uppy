@@ -33,6 +33,8 @@ struct DisplaySettingsTab: View {
     private var defaultKeepDisksAwake: Bool = DefaultKeepDisksAwakePreference.fallback
     @AppStorage(MenuBarIconStylePreference.key, store: PreferencesSuite.defaults)
     private var menuBarIconStyleRaw: String = MenuBarIconStylePreference.defaultRawValue
+    @AppStorage(ShowMenuBarCountdownPreference.key, store: PreferencesSuite.defaults)
+    private var showMenuBarCountdown: Bool = ShowMenuBarCountdownPreference.fallback
 
     private var defaultWakeMode: WakeMode {
         DefaultWakeModePreference.mode(rawValue: defaultWakeModeRaw)
@@ -87,10 +89,10 @@ struct DisplaySettingsTab: View {
                 }
             }
 
-            // Last, and in its own Section, because it is the only thing on
-            // this pane that changes nothing about what a session *does*. The
-            // two above answer "what does a session hold awake"; this one is
-            // about the menu bar, and putting it inside either of their
+            // Last, and in a Section of their own, because they are the only
+            // things on this pane that change nothing about what a session
+            // *does*. The two above answer "what does a session hold awake";
+            // these are about the menu bar, and putting them inside either of those
             // Sections would attach an appearance choice to a footer arguing
             // about power.
             Section {
@@ -101,6 +103,9 @@ struct DisplaySettingsTab: View {
                                 .tag(style.rawValue)
                         }
                     }
+                }
+                SettingsRow(showMenuBarCountdownFootnote) {
+                    Toggle(showMenuBarCountdownTitle, isOn: $showMenuBarCountdown)
                 }
             }
         }

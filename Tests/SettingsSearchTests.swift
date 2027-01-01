@@ -15,6 +15,7 @@ final class SettingsSearchTests: XCTestCase {
         XCTAssertEqual(tabFor("throttle"), .safety)
         XCTAssertEqual(tabFor("clamshell"), .display, "lid-closed behaviour")
         XCTAssertEqual(tabFor("spin down"), .display, "external drives")
+        XCTAssertEqual(tabFor("time left"), .display, "the menu bar countdown")
         XCTAssertEqual(tabFor("hotkey"), .advanced)
         XCTAssertEqual(tabFor("usr local bin"), .advanced)
         XCTAssertEqual(tabFor("weekdays"), .triggers, "the scheduled trigger")

@@ -133,6 +133,8 @@ let settingsIndex: [SettingsIndexEntry] = [
           keywords: ["disk", "drive", "spin down", "external", "volume", "idle"]),
     .init(title: menuBarIconSettingsTitle, tab: .display,
           keywords: ["icon", "menu bar", "balloon", "appearance", "symbol", "status item"]),
+    .init(title: showMenuBarCountdownTitle, tab: .display,
+          keywords: ["timer", "time left", "remaining", "clock", "minutes", "status item"]),
 
     .init(title: "Overheating", tab: .safety,
           keywords: ["hot", "heat", "thermal", "temperature", "throttle", "fan"]),

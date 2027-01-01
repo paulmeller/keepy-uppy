@@ -549,6 +549,20 @@ func unreadableTriggerNotice(count: Int) -> String? {
     return "\(count) triggers were created by a newer version of Keepy Uppy. They can't be shown here and won't run on this version, but they have been kept — no need to recreate them."
 }
 
+let menuTriggersTitle = "Triggers"
+let menuQuickAddTitle = "Quick Add"
+
+/// The presets the menu still has to offer.
+func menuQuickAddPresets(existing rules: [TriggerRule]) -> [SmartTriggerPreset] {
+    SmartTriggerPreset.allCases.filter { !$0.isCovered(by: rules) }
+}
+
+/// What the menu says in place of a list of triggers. Somebody whose rules were
+/// all written by a newer version does have some: see `unreadableTriggerNotice`.
+func menuNoTriggersText(unreadableCount: Int) -> String {
+    unreadableCount > 0 ? "No triggers this version can read" : "No triggers configured"
+}
+
 extension DefaultSessionKind {
     /// Reads as a continuation of a sentence, which `label` ("Indefinitely",
     /// "For 1 Hour") does not once dropped mid-phrase.
@@ -1448,8 +1462,11 @@ func menuBatteryHeadroomLine(_ telemetry: DaemonTelemetry, sessionsAreLive: Bool
           let percentage = telemetry.batteryPercentage,
           let cutoff = telemetry.effectiveBatteryCutoff,
           let minutes = telemetry.estimatedMinutesUntilBatteryCutoff else { return nil }
-    let left = minutes > 0 ? "~\(compactDurationText(TimeInterval(minutes * 60)))" : "under a minute"
-    return "Battery \(percentage)% · \(left) before \(cutoff)% guard"
+    // The estimate moves by minutes from one poll to the next, so to the minute
+    // is more than it knows. Only the last hour is worth showing that closely.
+    let shown = minutes >= 60 ? Int((Double(minutes) / 15).rounded()) * 15 : minutes
+    let left = shown > 0 ? "~\(compactDurationText(TimeInterval(shown * 60)))" : "under a minute"
+    return "Battery \(percentage)% · \(left) before \(cutoff)% stop"
 }
 
 func menuPendingResumeLine(_ telemetry: DaemonTelemetry) -> String? {
@@ -1784,6 +1801,64 @@ enum MenuBarIconStylePreference {
         MenuBarIconStyle(rawValue: rawValue) ?? fallback
     }
 }
+
+/// What the menu bar icon has to say.
+enum MenuBarIconVisualState: CaseIterable {
+    case active, idle, pausedForResume, disconnected
+
+    /// Disconnected comes first, because nothing else is known to be true then.
+    /// Being held awake beats a pending resume: that is about later.
+    init(isConnected: Bool, keepingAwake: Bool, pendingResumeCount: Int) {
+        if !isConnected {
+            self = .disconnected
+        } else if keepingAwake {
+            self = .active
+        } else {
+            self = pendingResumeCount > 0 ? .pausedForResume : .idle
+        }
+    }
+}
+
+/// Always one of the chosen style's two glyphs. An icon that turned into another
+/// shape would be lost among the others up there.
+func menuBarIconSymbol(style: MenuBarIconStyle, state: MenuBarIconVisualState) -> String {
+    style.symbol(active: state == .active)
+}
+
+/// What VoiceOver reads for the icon, and for the countdown beside it, which
+/// this replaces.
+func menuBarIconAccessibilityLabel(state: MenuBarIconVisualState, activeSessions: [Session],
+                                   now: Date) -> String {
+    switch state {
+    case .active:
+        let left = menuBarCountdownText(sessions: activeSessions, now: now).map { ", \($0) left" } ?? ""
+        return "Keepy Uppy — keeping awake\(left)"
+    case .idle: return "Keepy Uppy — idle"
+    case .pausedForResume: return "Keepy Uppy — paused until charged"
+    case .disconnected: return "Keepy Uppy — daemon not connected"
+    }
+}
+
+/// How long until the last timed session ends. Nil if anything running has no
+/// end time, since this Mac would then stay awake past the one shown.
+///
+/// Whole minutes, so that it does not tick.
+func menuBarCountdownText(sessions: [Session], now: Date) -> String? {
+    let deadlines = sessions.compactMap(\.kind.deadline)
+    guard deadlines.count == sessions.count, let last = deadlines.max() else { return nil }
+    let minutes = Int(last.timeIntervalSince(now) / 60)
+    return minutes < 1 ? "<1m" : compactDurationText(TimeInterval(minutes * 60))
+}
+
+enum ShowMenuBarCountdownPreference {
+    static let key = "showMenuBarCountdown"
+    /// Off, so the menu bar gets no wider unless asked.
+    static let fallback = false
+}
+
+let showMenuBarCountdownTitle = "Show countdown in menu bar"
+let showMenuBarCountdownFootnote =
+    "The time left, beside the icon. Only while every running session has an end time: with an indefinite one running, this Mac has no set time to sleep."
 
 enum DefaultKeepDisksAwakePreference {
     static let key = "defaultKeepDisksAwake"
