@@ -49,6 +49,16 @@ final class SessionCompletionNotifier {
     /// single stateless instance owned here does not depend on that
     /// behaviour at all.
     private let redirectBlocker = RedirectBlocker()
+    private let alertSender = AlertSender()
+
+    /// The alert preset, beside the script and the webhook and independent of
+    /// both. Fire-and-forget like them.
+    func send(_ alert: AlertEvent, config: AlertConfig) {
+        alertSender.send(AlertMessage(alert), config: config) { problem in
+            guard let problem else { return }
+            agentLogger.error("\(config.provider.displayName, privacy: .public) alert not sent: \(problem, privacy: .public)")
+        }
+    }
 
     func notify(config: SessionCompletionConfig, event: SessionCompletionEvent) {
         if let scriptPath = config.scriptPath, !scriptPath.isEmpty {

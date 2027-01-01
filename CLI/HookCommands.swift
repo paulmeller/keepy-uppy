@@ -46,6 +46,7 @@ func hookCommand(_ request: HookRequest) -> Never {
     let now = Date()
 
     var lease: HookLease?
+    var waiting: AlertEvent?
     var failure: String?
     do {
         switch request.event {
@@ -54,9 +55,18 @@ func hookCommand(_ request: HookRequest) -> Never {
             // It may have been claimed by an `idle --notify`, and is now live
             // again: its eventual ending is news after all.
             SessionCompletionClaims.release(active.sessionID)
+            SessionCompletionClaims.release(alertClaimID(active.sessionID))
         case .idle(let grace):
             lease = try manager.idle(tool: request.tool, key: key, grace: grace, now: now)
             if request.notify, let lease { SessionCompletionClaims.claim(lease.sessionID, now: now) }
+            // Alerted about even without --notify, which the installed hooks do
+            // not pass, but only when the tool has just gone quiet: it may say
+            // so again while it waits.
+            if let lease, lease.expiresAt == now.addingTimeInterval(grace),
+               AlertConfigStore.load().wants(.agentWaiting) {
+                SessionCompletionClaims.claim(alertClaimID(lease.sessionID), now: now)
+                waiting = .agentWaiting(tool: request.tool)
+            }
         case .end:
             lease = try manager.end(tool: request.tool, key: key, now: now) { ending in
                 if request.notify { SessionCompletionClaims.claim(ending.sessionID, now: now) }
@@ -73,13 +83,17 @@ func hookCommand(_ request: HookRequest) -> Never {
     // Even with no lease, and even if the daemon could not be reached: the tool
     // finishing is true either way, which is the position `finished` takes.
     if request.notify {
+        if case .idle = request.event { waiting = .agentWaiting(tool: request.tool) }
         SessionCompletionNotifier().notifyAndWait(
             config: SessionCompletionStore.load(),
             event: SessionCompletionEvent(
                 tool: request.tool, sessionID: lease?.sessionID,
                 kind: lease.map { SessionKind.lease(expires: $0.expiresAt).wireDescription },
                 endedAt: now, exitCode: nil,
-                durationSeconds: lease.map { now.timeIntervalSince($0.startedAt) }))
+                durationSeconds: lease.map { now.timeIntervalSince($0.startedAt) }),
+            alert: waiting)
+    } else if let waiting {
+        SessionCompletionNotifier().alertAndWait(waiting)
     }
     if let failure { fail(failure) }
     exit(0)

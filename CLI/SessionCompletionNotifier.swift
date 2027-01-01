@@ -33,14 +33,39 @@ private final class RedirectBlocker: NSObject, URLSessionTaskDelegate {
 final class SessionCompletionNotifier {
     private let webhookTimeout: TimeInterval = 10
     private let redirectBlocker = RedirectBlocker()
+    private let alertSender = AlertSender()
 
-    func notifyAndWait(config: SessionCompletionConfig, event: SessionCompletionEvent) {
+    /// The script, the webhook and the alert preset, for something that ended.
+    func notifyAndWait(config: SessionCompletionConfig, event: SessionCompletionEvent,
+                       alert: AlertEvent? = nil) {
+        // Started first and waited on last, so the two share one wait.
+        let finishAlert = startAlert(alert ?? .ended(event))
+        defer { finishAlert() }
         if let scriptPath = config.scriptPath, !scriptPath.isEmpty {
             runScript(at: scriptPath, event: event)
         }
         if let webhookURL = config.webhookURL, !webhookURL.isEmpty {
             postWebhookAndWait(urlString: webhookURL, event: event)
         }
+    }
+
+    func alertAndWait(_ alert: AlertEvent) { startAlert(alert)() }
+
+    /// Sends the alert, if the user asked for that kind, and returns what waits
+    /// for it. Bounded, because macOS may be asking the user about the Keychain.
+    private func startAlert(_ alert: AlertEvent) -> () -> Void {
+        let config = AlertConfigStore.load()
+        guard config.wants(alert.kind) else { return {} }
+        let deadline = DispatchTime.now() + webhookTimeout + 1
+        let done = DispatchSemaphore(value: 0)
+        alertSender.send(AlertMessage(alert), config: config) { problem in
+            if let problem {
+                FileHandle.standardError.write(
+                    "keepy-uppy: \(config.provider.displayName) alert not sent: \(problem)\n".data(using: .utf8)!)
+            }
+            done.signal()
+        }
+        return { _ = done.wait(timeout: deadline) }
     }
 
     /// **Launches the script and does not wait for it, or bound it.** The

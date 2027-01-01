@@ -177,7 +177,8 @@ struct SafetyInputs {
 /// arrives in `SafetyInputs`, so all of this is testable instantly.
 struct SafetyEngine {
     var config: SafetyConfig
-    private var pendingWarning: (reason: SafetyReason, actAt: Date)?
+    /// The guard that is about to act, and when, while its grace period runs.
+    private(set) var pendingWarning: (reason: SafetyReason, actAt: Date)?
     private(set) var suppressionReason: SafetyReason?
     private var thermalHistory = ThermalHistory()
     /// When the triggering condition most recently began looking recovered.

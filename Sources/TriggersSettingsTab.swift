@@ -133,6 +133,8 @@ struct TriggersSettingsTab: View {
                         .settingsFootnote()
                 }
             }
+
+            AlertSettingsSection()
         }
         .formStyle(.grouped)
     }

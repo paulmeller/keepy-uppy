@@ -34,6 +34,12 @@ struct DaemonTelemetry: Codable, Equatable {
     let pendingResumeCount: Int
     /// The charge they are waiting for. Nil when none are waiting.
     let pendingResumeThreshold: Int?
+
+    /// The guard about to end everything, and when. Nil when none is, and from
+    /// a service too old to say. Never set with the lid shut, when a guard acts
+    /// at once.
+    var pendingStopReason: SafetyReason? = nil
+    var pendingStopAt: Date? = nil
 }
 
 extension DaemonTelemetry {
@@ -57,7 +63,9 @@ extension DaemonTelemetry {
             triggersSuppressedUntil: safety.triggersSuppressedUntil,
             suppressionReason: safety.suppressionReason,
             pendingResumeCount: waiting,
-            pendingResumeThreshold: waiting > 0 ? safety.config.batteryResumeThreshold : nil)
+            pendingResumeThreshold: waiting > 0 ? safety.config.batteryResumeThreshold : nil,
+            pendingStopReason: safety.pendingWarning?.reason,
+            pendingStopAt: safety.pendingWarning?.actAt)
     }
 
     /// macOS estimates the time until the battery is *empty*. The guard acts

@@ -91,12 +91,9 @@ case .failure(let error): fail(error.message)
 // own completion hook (Claude Code's `SessionEnd`, etc.) works even on a
 // machine where the daemon isn't running or hasn't been set up yet.
 if case .finished(let tool) = command {
-    let config = SessionCompletionStore.load()
-    if config.scriptPath != nil || config.webhookURL != nil {
-        SessionCompletionNotifier().notifyAndWait(config: config, event: SessionCompletionEvent(
-            tool: tool, sessionID: nil, kind: nil, endedAt: Date(),
-            exitCode: nil, durationSeconds: nil))
-    }
+    SessionCompletionNotifier().notifyAndWait(config: SessionCompletionStore.load(), event: SessionCompletionEvent(
+        tool: tool, sessionID: nil, kind: nil, endedAt: Date(),
+        exitCode: nil, durationSeconds: nil))
     exit(0)
 }
 

@@ -124,6 +124,8 @@ let settingsIndex: [SettingsIndexEntry] = [
           keywords: ["claude code", "codex", "antigravity", "agy", "ai", "coding assistant", "hooks", "integrate"]),
     .init(title: "On session end", tab: .triggers,
           keywords: ["script", "webhook", "hook", "post", "run a command", "finished"]),
+    .init(title: alertPresetsTitle, tab: .triggers,
+          keywords: ["ntfy", "pushover", "slack", "discord", "telegram", "phone", "push", "chat", "message"]),
 
     .init(title: "Wake mode", tab: .display,
           keywords: ["lid", "clamshell", "closed", "screen", "display sleep", "keep screen on"]),

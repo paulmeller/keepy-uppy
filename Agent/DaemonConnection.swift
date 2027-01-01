@@ -10,6 +10,7 @@ let agentLogger = Logger(subsystem: "au.com.workwireless.keepy-uppy.agent", cate
 final class DaemonConnection {
     private var connection: NSXPCConnection?
     private var reconnectTask: Task<Void, Never>?
+    private var gatedVerbs = GatedVerbTracker()
 
     /// Matches the app client's bound. `EvidenceLoopRunner.tick()` calls in
     /// here every 5s for the whole login session, so an unbounded wait is the
@@ -67,6 +68,7 @@ final class DaemonConnection {
     private func handleDisconnect(_ failed: NSXPCConnection?) {
         guard let current = connection, current === failed else { return }
         connection = nil
+        gatedVerbs.disconnected()
         // Interruption leaves the connection object alive; dropping the
         // reference without invalidating would leak it. Invalidating may
         // re-enter this method via `invalidationHandler`, which the guard
@@ -141,5 +143,42 @@ final class DaemonConnection {
             }
         }
         return sessions ?? nil
+    }
+
+    /// Sends a verb an older service may not have, once the service on *this*
+    /// connection has been cleared for it, as the app's own client does. It
+    /// matters more here: losing the agent's connection ends every session whose
+    /// condition only the agent can judge.
+    private func callGated<T>(
+        _ verb: DaemonCapability.Verb,
+        _ send: @escaping (HelperProtocol, @escaping (T) -> Void) -> Void
+    ) async -> T? {
+        if gatedVerbs.nextStep(for: verb) == .askTheVersionFirst {
+            let asked = connection
+            let version: String? = await call { proxy, reply in proxy.version(reply: reply) }
+            guard let version, asked === connection else { return nil }
+            gatedVerbs.connected(toVersion: version)
+        }
+        guard gatedVerbs.nextStep(for: verb) == .send,
+              let version = gatedVerbs.currentVersion else { return nil }
+        let result: T? = await call(send)
+        gatedVerbs.record(verb, sentTo: version, answered: result != nil)
+        return result
+    }
+
+    /// Nil when the service is too old to say, or said nothing.
+    func telemetry() async -> DaemonTelemetry? {
+        let reply: Data?? = await callGated(.telemetrySnapshot) { proxy, reply in
+            proxy.telemetrySnapshot { data, _ in reply(data) }
+        }
+        return reply.flatMap { $0 }.flatMap { try? JSONDecoder().decode(DaemonTelemetry.self, from: $0) }
+    }
+
+    /// What the safety guards have ended lately. Empty when that isn't known.
+    func recentSafetyStops() async -> [SafetyStopRecord] {
+        let reply: Data?? = await callGated(.recentSafetyStops) { proxy, reply in
+            proxy.recentSafetyStops { data, _ in reply(data) }
+        }
+        return reply.flatMap { $0 }.flatMap { try? JSONDecoder().decode([SafetyStopRecord].self, from: $0) } ?? []
     }
 }

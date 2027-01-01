@@ -59,6 +59,7 @@ final class EvidenceLoopRunner {
     /// both defects it exists to close.
     private var completionTracker = SessionCompletionTracker(ownerUID: getuid())
     private let completionNotifier = SessionCompletionNotifier()
+    private var alertTracker = AlertTracker(ownerUID: getuid())
     /// Non-reentrancy guard for `tick()`. See `start()`.
     private var isTicking = false
 
@@ -130,6 +131,7 @@ final class EvidenceLoopRunner {
             // many sessions happened to be running. Same reasoning, and same
             // deliberate trade, as skipping the very first tick.
             completionTracker.forgetSnapshot()
+            alertTracker.forgetSnapshot()
             return
         }
         // One process-table read serves both `sessionsToEnd` and
@@ -243,6 +245,23 @@ final class EvidenceLoopRunner {
                     kind: endedSession.kind.wireDescription, endedAt: Date(),
                     exitCode: nil, durationSeconds: nil))
             }
+        }
+        await sendAlerts(sessions: sessions, ended: endedSessions, now: now)
+    }
+
+    /// Asks the service for the rest only when somebody wants to hear about it.
+    private func sendAlerts(sessions: [Session], ended: [Session], now: Date) async {
+        let config = AlertConfigStore.load()
+        guard config.isEnabled else { return alertTracker.forgetSnapshot() }
+        let telemetry = await connection.telemetry()
+        let stops = !ended.isEmpty && config.wants(.safetyStop) ? await connection.recentSafetyStops() : []
+        let announced = ended.map(\.id).filter {
+            SessionCompletionClaims.isClaimed($0.uuidString)
+                || SessionCompletionClaims.isClaimed(alertClaimID($0.uuidString))
+        }
+        for event in alertTracker.record(sessions: sessions, ended: ended, announcedElsewhere: Set(announced),
+                                         stops: stops, telemetry: telemetry, config: config, now: now) {
+            completionNotifier.send(event, config: config)
         }
     }
 }
