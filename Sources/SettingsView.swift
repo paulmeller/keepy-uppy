@@ -40,6 +40,8 @@ struct SettingsView: View {
     @AppStorage("settingsSelectedTab", store: PreferencesSuite.defaults)
     private var selectedTabRaw: String = SettingsTab.general.rawValue
     @State private var searchQuery = ""
+    /// The title of the search result last clicked.
+    @State private var clickedResult: String?
 
     /// Falls back rather than trapping on a value written by a newer build or
     /// edited by hand, exactly like every other raw-value reader here.
@@ -135,8 +137,6 @@ struct SettingsView: View {
         window.collectionBehavior.insert(.fullScreenNone)
     }
 
-    private var searchResults: [SettingsIndexEntry] { searchSettings(searchQuery) }
-
     // MARK: - Pane history, for the toolbar's back and forward buttons
     //
     // System Settings puts a pair of chevrons at the leading edge of its
@@ -204,6 +204,66 @@ struct SettingsView: View {
         .tag(tab)
     }
 
+    private func searchResultRow(for entry: SettingsIndexEntry) -> some View {
+        Label {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(entry.title)
+                    .font(.system(size: sidebarItemFontSize))
+                Text(entry.tab.title)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.leading, 2)
+        } icon: {
+            SettingsTabIcon(tab: entry.tab)
+        }
+        .tag(entry.title)
+    }
+
+    private func resultSelection(in results: [SettingsIndexEntry]) -> Binding<String?> {
+        Binding(
+            get: { selectedSearchResult(title: clickedResult, in: results, showing: selectedTab.wrappedValue) },
+            set: { title in
+                guard let entry = results.first(where: { $0.title == title }) else { return }
+                clickedResult = entry.title
+                selectedTab.wrappedValue = entry.tab
+            }
+        )
+    }
+
+    /// The five panes, or what the search matched, or that it matched nothing.
+    ///
+    /// The panes and the results are separate lists because they select
+    /// different things: a pane, and one of several rows that may share a pane.
+    @ViewBuilder
+    private var sidebar: some View {
+        switch SettingsSearchState(query: searchQuery) {
+        case .inactive:
+            List(selection: selectedTab) {
+                Section {
+                    ForEach(SettingsTab.allCases) { tab in
+                        sidebarRow(for: tab)
+                    }
+                }
+                .collapsible(false)
+            }
+            .scrollDisabled(true)
+        case .results(let results):
+            // Searching replaces the five panes with what matched, the way
+            // System Settings does, rather than dropping a menu over them. The
+            // row still names its pane, because "which tab is this in" is most
+            // of what a settings search is for.
+            List(selection: resultSelection(in: results)) {
+                Section("Results") {
+                    ForEach(results, id: \.title) { searchResultRow(for: $0) }
+                }
+                .collapsible(false)
+            }
+        case .noResults(let query):
+            NoSearchResults(query: query)
+        }
+    }
+
     var body: some View {
         // Five tabs, in the order a new user meets them: what the app does on
         // its own (General), what starts a session without you (Triggers), what
@@ -230,42 +290,9 @@ struct SettingsView: View {
             // explicit you should not paint over. `.searchable` is placed,
             // inset and materialised by SwiftUI, which is the only way those
             // stay right across appearances and OS versions.
-            List(selection: selectedTab) {
-                if searchResults.isEmpty {
-                    Section {
-                        ForEach(SettingsTab.allCases) { tab in
-                            sidebarRow(for: tab)
-                        }
-                    }
-                    .collapsible(false)
-                } else {
-                    // Searching replaces the five panes with what matched, the
-                    // way System Settings does, rather than dropping a menu
-                    // over them. The row still names its pane, because "which
-                    // tab is this in" is most of what a settings search is for.
-                    Section("Results") {
-                        ForEach(searchResults, id: \.title) { entry in
-                            Label {
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(entry.title)
-                                        .font(.system(size: sidebarItemFontSize))
-                                    Text(entry.tab.title)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                .padding(.leading, 2)
-                            } icon: {
-                                SettingsTabIcon(tab: entry.tab)
-                            }
-                            .tag(entry.tab)
-                        }
-                    }
-                    .collapsible(false)
-                }
-            }
-            .scrollDisabled(searchResults.isEmpty)
-            .removeSidebarToggle()
-            .navigationSplitViewColumnWidth(sidebarWidth)
+            sidebar
+                .removeSidebarToggle()
+                .navigationSplitViewColumnWidth(sidebarWidth)
         } detail: {
             Group {
                 switch selectedTab.wrappedValue {
@@ -312,6 +339,9 @@ struct SettingsView: View {
             recordVisit(tab)
         }
         .frame(minHeight: SettingsMetrics.minHeight)
+        // Reached only by an Escape nothing else wanted: a sheet, the search
+        // field and a shortcut being recorded each take it first.
+        .onExitCommand { NSApp.keyWindow?.performClose(nil) }
         .onAppear {
             // An LSUIElement app owns no menu bar and is never "frontmost" by
             // default, so its Settings window opens behind whatever the user
@@ -322,6 +352,34 @@ struct SettingsView: View {
             // pane you click has somewhere to go back to.
             if history.isEmpty { recordVisit(selectedTab.wrappedValue) }
         }
+    }
+}
+
+/// macOS's own "No Results" on 14 and later, and the same thing by hand on 13.
+private struct NoSearchResults: View {
+    let query: String
+
+    var body: some View {
+        Group {
+            if #available(macOS 14, *) {
+                ContentUnavailableView.search(text: query)
+            } else {
+                VStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 28, weight: .light))
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    Text("No Results for “\(query)”")
+                        .font(.headline)
+                    Text("Check the spelling or try a new search.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                .multilineTextAlignment(.center)
+                .padding()
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -389,9 +447,6 @@ struct GeneralSettingsTab: View {
                         }
                     }
                 }
-            } footer: {
-                Text("")
-                    .settingsFootnote()
             }
 
             // NOTHING SITS IN THIS GAP ANY MORE, and the note is about the gap
@@ -427,10 +482,10 @@ struct GeneralSettingsTab: View {
                 // not. Its own footnote is attached to the row instead of going
                 // in the section footer, so the sentence about a reason not
                 // always being available sits against the control it qualifies.
-                Toggle(notifyWhenSafetyGuardStopsTitle, isOn: $notifyWhenASafetyGuardStops)
-                    .onChange(of: notifyWhenASafetyGuardStops) { on in askOrRefresh(turnedOn: on) }
-                Text(notifyWhenSafetyGuardStopsFootnote)
-                    .settingsFootnote()
+                SettingsRow(notifyWhenSafetyGuardStopsFootnote) {
+                    Toggle(notifyWhenSafetyGuardStopsTitle, isOn: $notifyWhenASafetyGuardStops)
+                        .onChange(of: notifyWhenASafetyGuardStops) { on in askOrRefresh(turnedOn: on) }
+                }
 
                 Toggle(notifyWhenResumedTitle, isOn: $notifyWhenResumed)
                     .onChange(of: notifyWhenResumed) { on in askOrRefresh(turnedOn: on) }
@@ -593,6 +648,21 @@ extension Text {
         self
             .font(.callout)
             .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// Something that went wrong, so that it does not look like one more grey
+/// footnote.
+struct SettingsProblemLabel: View {
+    let text: String
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Label(text, systemImage: "exclamationmark.triangle.fill")
+            .font(.callout)
+            .foregroundStyle(.red)
             .fixedSize(horizontal: false, vertical: true)
     }
 }

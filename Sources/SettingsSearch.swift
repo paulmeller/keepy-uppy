@@ -180,3 +180,34 @@ func searchSettings(_ query: String, in index: [SettingsIndexEntry] = settingsIn
     }
     return byTitle + byKeyword
 }
+
+/// What the sidebar shows for what is in the search field.
+///
+/// Three cases, because a list of results alone cannot tell "nothing typed" from
+/// "nothing found", and showing all five panes for the second reads as a search
+/// that matched everything.
+enum SettingsSearchState: Equatable {
+    case inactive
+    case results([SettingsIndexEntry])
+    case noResults(query: String)
+
+    init(query: String, in index: [SettingsIndexEntry] = settingsIndex) {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            self = .inactive
+            return
+        }
+        let found = searchSettings(trimmed, in: index)
+        self = found.isEmpty ? .noResults(query: trimmed) : .results(found)
+    }
+}
+
+/// Which result row is highlighted: the one last clicked, for as long as it is
+/// still listed and its pane is still the one showing.
+///
+/// Rows are identified by title, not by pane. Several results usually share a
+/// pane, and a `List` whose rows share a selection value highlights all of them.
+func selectedSearchResult(title: String?, in results: [SettingsIndexEntry],
+                          showing tab: SettingsTab) -> String? {
+    results.first { $0.title == title && $0.tab == tab }?.title
+}

@@ -46,6 +46,33 @@ final class SettingsSearchTests: XCTestCase {
         XCTAssertTrue(searchSettings("xyzzy").isEmpty)
     }
 
+    func testNothingTypedIsNotTheSameAsNothingFound() {
+        XCTAssertEqual(SettingsSearchState(query: ""), .inactive)
+        XCTAssertEqual(SettingsSearchState(query: " \n "), .inactive)
+        XCTAssertEqual(SettingsSearchState(query: "xyzzy"), .noResults(query: "xyzzy"))
+        XCTAssertEqual(SettingsSearchState(query: "  xyzzy "), .noResults(query: "xyzzy"),
+                       "the query is repeated back, so without the stray spaces")
+        XCTAssertEqual(SettingsSearchState(query: " battery "), .results(searchSettings("battery")))
+    }
+
+    /// Rows are told apart by title, in the list and in its selection.
+    func testEveryIndexEntryHasItsOwnTitle() {
+        XCTAssertEqual(Set(settingsIndex.map(\.title)).count, settingsIndex.count)
+    }
+
+    func testOnlyTheClickedResultIsHighlightedAmongThoseSharingAPane() {
+        let battery = SettingsIndexEntry(title: "Battery", tab: .safety, keywords: [])
+        let chime = SettingsIndexEntry(title: "Chime", tab: .safety, keywords: [])
+        let list = [battery, chime]
+        XCTAssertEqual(selectedSearchResult(title: "Chime", in: list, showing: .safety), "Chime")
+        XCTAssertNil(selectedSearchResult(title: nil, in: list, showing: .safety),
+                     "being on the pane already is not having picked a row")
+        XCTAssertNil(selectedSearchResult(title: "Chime", in: list, showing: .general),
+                     "the back button has gone elsewhere")
+        XCTAssertNil(selectedSearchResult(title: "Chime", in: [battery], showing: .safety),
+                     "a narrower query no longer lists it")
+    }
+
     /// Catches a whole tab dropping out of the index — the failure worth
     /// automating, since the index itself is hand-maintained and a missing
     /// *entry* is invisible while a missing *tab* means a pane nobody can find.
