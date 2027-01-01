@@ -372,6 +372,87 @@ final class CLIModeParsingTests: XCTestCase {
     }
 }
 
+/// `keepy-uppy run`: the one verb whose arguments are mostly somebody else's.
+final class CLIRunParsingTests: XCTestCase {
+    private let defaultPower = PowerRequest(wakeMode: .clamshell, keepsDisksAwake: false)
+
+    private func message(_ args: [String], file: StaticString = #filePath, line: UInt = #line) -> String {
+        guard case .failure(let error) = parseCLIArguments(args) else {
+            XCTFail("'\(args.joined(separator: " "))' must be refused", file: file, line: line)
+            return ""
+        }
+        return error.message
+    }
+
+    func testRunTakesACommandAndDefaultsLikeOn() {
+        XCTAssertEqual(parseCLIArguments(["run", "--", "make"]),
+                       .success(.run(command: ["make"], power: defaultPower, notify: false)))
+    }
+
+    /// Everything after the separator is the command's, including tokens that
+    /// are this CLI's own flags and a second `--`.
+    func testNothingAfterTheSeparatorIsInterpreted() {
+        let command = ["npm", "run", "x", "--", "--notify", "--display-may-sleep", "--frobnicate", ""]
+        XCTAssertEqual(parseCLIArguments(["run", "--"] + command),
+                       .success(.run(command: command, power: defaultPower, notify: false)))
+    }
+
+    func testRunTakesExactlyTheFlagsOnTakesForPower() {
+        for mode in WakeMode.allCases {
+            for held in [false, true] {
+                let flags = (mode.selectingFlag.map { [$0] } ?? []) + (held ? [keepDisksAwakeFlag] : [])
+                XCTAssertEqual(parseCLIArguments(["run"] + flags + ["--", "make"]),
+                               .success(.run(command: ["make"],
+                                             power: PowerRequest(wakeMode: mode, keepsDisksAwake: held),
+                                             notify: false)),
+                               flags.joined(separator: " "))
+            }
+        }
+    }
+
+    func testNotify() {
+        XCTAssertEqual(parseCLIArguments(["run", "--notify", "--keep-disks-awake", "--", "make", "-j8"]),
+                       .success(.run(command: ["make", "-j8"],
+                                     power: PowerRequest(wakeMode: .clamshell, keepsDisksAwake: true),
+                                     notify: true)))
+    }
+
+    func testAMissingCommandIsRefused() {
+        for args in [["run"], ["run", "--"], ["run", "--notify"], ["run", "--notify", "--"], ["run", "--", ""]] {
+            XCTAssertTrue(message(args).contains("needs a command"), args.joined(separator: " "))
+        }
+    }
+
+    /// `run make` is what everybody types first, so the refusal shows the fix.
+    func testAForgottenSeparatorIsExplained() {
+        XCTAssertTrue(message(["run", "make", "-j8"]).contains("keepy-uppy run -- make"))
+    }
+
+    func testContradictoryRepeatedAndUnknownFlagsAreRefused() {
+        _ = message(["run", "--display-may-sleep", "--keep-display-awake", "--", "make"])
+        _ = message(["run", "--notify", "--notify", "--", "make"])
+        _ = message(["run", "--keep-disks-awake", "--keep-disks-awake", "--", "make"])
+        XCTAssertTrue(message(["run", "--notfy", "--", "make"]).contains("--notfy"))
+        // The command is the end condition, so `on`'s have no place here.
+        XCTAssertTrue(message(["run", "--for", "2h", "--", "make"]).contains("--for"))
+    }
+
+    func testTheUsageLineNamesEveryFlag() {
+        let usage = message(["run", "--frobnicate"])
+        for flag in WakeMode.selectingFlags + [keepDisksAwakeFlag, notifyFlag, "-- <command>"] {
+            XCTAssertTrue(usage.contains(flag), "'run''s usage line does not mention \(flag): \(usage)")
+        }
+        XCTAssertTrue(cliUsage.contains("|run|"))
+    }
+
+    /// Pure XPC and a child process: it needs the daemon, not the bundle, so it
+    /// works through a link on the `PATH`.
+    func testRunDoesNotNeedTheAppBundle() {
+        XCTAssertNil(CLIBundleGuard.appBundleVerb(
+            .run(command: ["make"], power: defaultPower, notify: false)))
+    }
+}
+
 /// The wake-mode axis of `on` (spec §1, plan 4): *when* a session ends and
 /// *how* it keeps the Mac awake are orthogonal, and the CLI is where a user
 /// first gets to choose the second one.

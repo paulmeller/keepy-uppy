@@ -219,10 +219,14 @@ final class EvidenceLoopRunner {
         let endedSessions = completionTracker.recordAndReportEnded(current: sessions)
         let config = SessionCompletionStore.load()
         if config.scriptPath != nil || config.webhookURL != nil {
-            for endedSession in endedSessions {
+            // Minus any the CLI announces itself: `run --notify` knows an exit
+            // code this poll never could. See `SessionCompletionClaims`.
+            for endedSession in endedSessions
+                where !SessionCompletionClaims.isClaimed(endedSession.id.uuidString) {
                 completionNotifier.notify(config: config, event: SessionCompletionEvent(
                     tool: nil, sessionID: endedSession.id.uuidString,
-                    kind: endedSession.kind.wireDescription, endedAt: Date()))
+                    kind: endedSession.kind.wireDescription, endedAt: Date(),
+                    exitCode: nil, durationSeconds: nil))
             }
         }
     }

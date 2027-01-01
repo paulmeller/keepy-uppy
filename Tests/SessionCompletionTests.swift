@@ -293,6 +293,84 @@ final class SessionCompletionTests: XCTestCase {
         XCTAssertEqual(name, "weird:name")
     }
 
+    // MARK: - SessionCompletionEvent
+
+    private func event(exitCode: Int?, duration: Double?) -> SessionCompletionEvent {
+        SessionCompletionEvent(tool: "make", sessionID: "abc", kind: "indefinite", endedAt: t0,
+                               exitCode: exitCode, durationSeconds: duration)
+    }
+
+    func testAnEventRoundTripsWithAndWithoutTheRunFields() throws {
+        for original in [event(exitCode: 2, duration: 12.5), event(exitCode: nil, duration: nil)] {
+            let data = try JSONEncoder().encode(original)
+            XCTAssertEqual(try JSONDecoder().decode(SessionCompletionEvent.self, from: data), original)
+        }
+    }
+
+    /// An event written before `run` existed has neither key.
+    func testAnEventEncodedBeforeTheRunFieldsStillDecodes() throws {
+        let old = Data(#"{"tool":"claude-code","endedAt":0}"#.utf8)
+        let decoded = try JSONDecoder().decode(SessionCompletionEvent.self, from: old)
+        XCTAssertEqual(decoded.tool, "claude-code")
+        XCTAssertNil(decoded.exitCode)
+        XCTAssertNil(decoded.durationSeconds)
+    }
+
+    func testTheScriptIsToldTheExitCodeAndDuration() {
+        XCTAssertEqual(event(exitCode: 2, duration: 3723.04567).environmentVariables, [
+            "KEEPY_UPPY_EVENT": "session_ended",
+            "KEEPY_UPPY_TOOL": "make",
+            "KEEPY_UPPY_SESSION_ID": "abc",
+            "KEEPY_UPPY_KIND": "indefinite",
+            "KEEPY_UPPY_ENDED_AT": "1970-01-12T13:46:40Z",
+            "KEEPY_UPPY_EXIT_CODE": "2",
+            "KEEPY_UPPY_DURATION_SECONDS": "3723.046",
+        ])
+    }
+
+    /// Empty rather than `0`, which would claim a success nobody observed, and
+    /// rather than absent, which would let an inherited value through.
+    func testAnUnknownExitCodeIsEmptyForAScriptAndAbsentFromTheWebhook() {
+        let unknown = event(exitCode: nil, duration: nil)
+        XCTAssertEqual(unknown.environmentVariables["KEEPY_UPPY_EXIT_CODE"], "")
+        XCTAssertEqual(unknown.environmentVariables["KEEPY_UPPY_DURATION_SECONDS"], "")
+        XCTAssertNil(unknown.webhookPayload["exitCode"])
+        XCTAssertNil(unknown.webhookPayload["durationSeconds"])
+    }
+
+    func testTheWebhookCarriesNumbersAndIsAlwaysSerialisable() {
+        let payload = event(exitCode: 0, duration: 1.5).webhookPayload
+        XCTAssertEqual(payload["exitCode"] as? Int, 0)
+        XCTAssertEqual(payload["durationSeconds"] as? Double, 1.5)
+        XCTAssertEqual(payload["sessionId"] as? String, "abc")
+        for odd in [Double.nan, .infinity] {
+            XCTAssertTrue(JSONSerialization.isValidJSONObject(event(exitCode: 1, duration: odd).webhookPayload))
+        }
+    }
+
+    // MARK: - SessionCompletionClaims
+
+    /// What stops one finished `run --notify` from running the script twice.
+    func testAClaimedSessionIsRecognisedHoweverItsIDIsCased() {
+        let id = UUID().uuidString
+        XCTAssertFalse(SessionCompletionClaims.isClaimed(id))
+        SessionCompletionClaims.claim(id.lowercased(), now: t0)
+        XCTAssertTrue(SessionCompletionClaims.isClaimed(id))
+        XCTAssertFalse(SessionCompletionClaims.isClaimed(UUID().uuidString))
+    }
+
+    func testClaimingPrunesOldClaimsAndNothingElse() {
+        let config = SessionCompletionConfig(scriptPath: "/x", webhookURL: nil)
+        SessionCompletionStore.save(config)
+        SessionCompletionClaims.claim("old", now: t0)
+        SessionCompletionClaims.claim("recent", now: t0.addingTimeInterval(3600))
+        SessionCompletionClaims.claim("new", now: t0.addingTimeInterval(SessionCompletionClaims.lifetime + 60))
+        XCTAssertFalse(SessionCompletionClaims.isClaimed("old"))
+        XCTAssertTrue(SessionCompletionClaims.isClaimed("recent"))
+        XCTAssertTrue(SessionCompletionClaims.isClaimed("new"))
+        XCTAssertEqual(SessionCompletionStore.load(), config)
+    }
+
     // MARK: - SessionCompletionStore
 
     func testDefaultConfigHasNothingConfigured() {

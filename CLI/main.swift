@@ -26,7 +26,9 @@ var daemonConnection: NSXPCConnection?
 /// rather than ten seconds earlier.
 var timeoutAdvice: (() -> String)?
 
-func connect() -> HelperProtocol? {
+/// A resumed connection to the daemon, pinned to the daemon's own signature.
+/// The one place this binary builds one, so the pinning cannot be forgotten.
+func makeDaemonConnection() -> NSXPCConnection {
     // The CLI-ONLY Mach service, never the app's. That is what makes the
     // daemon see this process as the CLI, and therefore what gives every
     // `keepy-uppy` invocation by this user the same stable `ClientID` — the
@@ -44,6 +46,11 @@ func connect() -> HelperProtocol? {
         connection.setCodeSigningRequirement(SigningRequirement.helperRequirement)
     }
     connection.resume()
+    return connection
+}
+
+func connect() -> HelperProtocol? {
+    let connection = makeDaemonConnection()
     daemonConnection = connection
     return connection.remoteObjectProxyWithErrorHandler { error in
         FileHandle.standardError.write("keepy-uppy: \(error.localizedDescription)\n".data(using: .utf8)!)
@@ -87,9 +94,16 @@ if case .finished(let tool) = command {
     let config = SessionCompletionStore.load()
     if config.scriptPath != nil || config.webhookURL != nil {
         SessionCompletionNotifier().notifyAndWait(config: config, event: SessionCompletionEvent(
-            tool: tool, sessionID: nil, kind: nil, endedAt: Date()))
+            tool: tool, sessionID: nil, kind: nil, endedAt: Date(),
+            exitCode: nil, durationSeconds: nil))
     }
     exit(0)
+}
+
+// `run` outlives the ten-second wait at the bottom of this file by design, so
+// it has a lifecycle of its own and never returns here.
+if case .run(let arguments, let power, let notify) = command {
+    runCommand(arguments, power: power, notify: notify)
 }
 
 // `setup` and `reset` need this process to be able to see the `.app` bundle it
@@ -214,13 +228,13 @@ case .mode(let id, let power):
     //   re-arm a per-connection latch; a process that makes one call has nothing
     //   to re-arm. The app's copy of this decision is `ChangeSessionPowerGate`,
     //   where the latch is real and is `static`.
-    // - **This process's exposure to being wrong is nil, and that is
-    //   structural rather than lucky.** A teardown ends the `clientBound`
-    //   sessions owned by `cli-<uid>`, and `parseOn` gives every session this
-    //   binary starts `persistence: .detached` — so there are none. It is still
-    //   gated, because the gate is also what turns "the daemon tore the
-    //   connection down" into a sentence somebody can act on, and because that
-    //   structural fact is a property of `parseOn` today rather than a promise.
+    // - **This process's exposure to being wrong is nil.** A teardown ends the
+    //   `clientBound` sessions owned by `cli-<uid>` once that identity's *last*
+    //   connection goes: `on` starts only `.detached` sessions, and a `run`
+    //   session's own process is still holding a connection. It is still gated,
+    //   because the gate is also what turns "the daemon tore the connection
+    //   down" into a sentence somebody can act on, and because that is a
+    //   property of those two verbs today rather than a promise.
     // - **The failure is reported, not silent.** An old daemon here means the
     //   change did not happen, and saying so is the difference between a user
     //   restarting their Mac and a user believing their session changed.
@@ -300,7 +314,7 @@ case .sessions:
         semaphore.signal()
     }
 
-case .finished:
+case .finished, .run:
     fatalError("handled above, before the daemon connection is attempted")
 
 case .setup:

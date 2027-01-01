@@ -92,6 +92,10 @@ targets:
     deploymentTarget: "13.0"
     sources:
       - Tests
+      # Compiled straight into the test bundle because a command-line tool can't
+      # be imported. It is not in Shared/ because that would hand the ability to
+      # launch a program to the root helper.
+      - path: CLI/ChildProcess.swift
     dependencies:
       - target: Keepy Uppy
     settings:

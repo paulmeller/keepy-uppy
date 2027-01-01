@@ -25,6 +25,7 @@ keepy-uppy on --while-subnet 192.168.1.0/24  # until you leave that network
 keepy-uppy on --while-vpn                    # until the tunnel drops
 keepy-uppy on --while-usb 05ac:024f          # until that device is unplugged
 keepy-uppy on --while-schedule 'weekdays 09:00-18:00'  # until the window closes
+keepy-uppy run -- make -j8                   # until that command finishes, see below
 keepy-uppy off                               # stop yours
 keepy-uppy off --all                         # stop everything
 keepy-uppy mode --session <id>               # change a running session, see below
@@ -77,6 +78,53 @@ Pick the default for a headless box or a docked laptop you'll shut; pick a flag
 when the Mac is open in front of you and you'd rather it behaved normally in
 every other respect. Settings → Display picks the mode for sessions you start
 from the menu bar.
+
+### Wrapping a command
+
+```sh
+keepy-uppy run -- make -j8
+keepy-uppy run --notify -- ./render.sh --quality high
+keepy-uppy run --display-may-sleep --keep-disks-awake -- rsync -a src/ /Volumes/Backup/
+```
+
+`run` starts the command, keeps this Mac awake while it runs, and lets go the
+moment it exits. There is no polling involved, so it's exact where
+`--while-process` is within a few seconds, and it can't match the wrong process.
+
+**The `--` is required**, and everything after it is the command's own: it's
+looked up on your `PATH` and its arguments are passed on untouched, with no
+shell in between. For a pipeline or `&&`, run a shell:
+`keepy-uppy run -- sh -c 'make && make install'`. The flags before it are the
+ones `on` takes for *how* awake, and they mean the same things.
+
+It's meant to disappear into a script. The command gets your terminal and your
+stdin, and anything Keepy Uppy has to say goes to stderr. Ctrl-C reaches the
+command as usual; a `kill` aimed at `keepy-uppy` is passed on to it. The exit
+status is the command's own, or one of these:
+
+| Status | Meaning |
+|---|---|
+| 128 + *n* | the command was killed by signal *n* |
+| 127 | the command wasn't found |
+| 126 | it was found but couldn't be started |
+| 125 | Keepy Uppy couldn't start a session, **so the command was not run** |
+
+That last one is deliberate. Finding out at the start costs you a retry; finding
+out in the morning costs you the night.
+
+Unlike `keepy-uppy on`, the session doesn't outlive the process that started it.
+Kill `keepy-uppy` outright and the daemon ends the session as soon as your last
+`keepy-uppy` connection closes — at once, unless another `run` of yours is still
+going, in which case it ends with that one. The safety guards apply as they do
+to everything else, and a guard that fires ends the session and not your
+command.
+
+`--notify` fires the script and webhook from Settings → Triggers → On Session
+End when the command finishes, with two things an ordinary ending can't tell
+you: `KEEPY_UPPY_EXIT_CODE` and `KEEPY_UPPY_DURATION_SECONDS` for the script,
+`exitCode` and `durationSeconds` in the webhook's JSON. `KEEPY_UPPY_TOOL` is the
+command's name. Without the flag the session is still announced like any other,
+a few seconds later, with the exit code and duration left empty.
 
 ### Changing your mind, without restarting the session
 
@@ -141,7 +189,7 @@ still does exactly what it always did.
 configuration profile change when the lock kicks in, and an app isn't allowed to
 install one — the setting is yours to change in System Settings → Lock Screen.
 
-CLI sessions outlive the shell that started them. Menu-bar sessions end when
+`keepy-uppy on` sessions outlive the shell that started them. Menu-bar sessions end when
 you quit the app. That's deliberate — one is for automation, the other is for
 you.
 

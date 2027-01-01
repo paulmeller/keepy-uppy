@@ -141,9 +141,99 @@ enum SessionCompletionStore {
 /// can fire this with no associated Keepy Uppy session at all — a coding
 /// tool's own completion hook fires whether or not a keep-awake session was
 /// ever running for it.
-struct SessionCompletionEvent {
-    var tool: String?
-    var sessionID: String?
-    var kind: String?
-    var endedAt: Date
+///
+/// `exitCode` and `durationSeconds` are optional for a different reason: only
+/// `keepy-uppy run` watches a command finish. A session that merely expired has
+/// no exit code, and reporting `0` for one would claim a success nobody saw.
+///
+/// The fields are `let`, so the memberwise initialiser gives none of them a
+/// silent `nil` — a call site has to say that it does not know. Decoding stays
+/// tolerant: an absent key is `nil`, so an event encoded before a field existed
+/// still reads.
+struct SessionCompletionEvent: Codable, Equatable {
+    let tool: String?
+    let sessionID: String?
+    let kind: String?
+    let endedAt: Date
+    let exitCode: Int?
+    let durationSeconds: Double?
+}
+
+extension SessionCompletionEvent {
+    /// What a completion script is told. Pure, and here rather than in the two
+    /// notifiers, so the Agent's copy and the CLI's cannot drift and a test can
+    /// read it; launching the script stays out of `Shared/`.
+    ///
+    /// A value that is not known is an **empty string**, not an absent variable:
+    /// these are laid over the launching process's own environment, and a
+    /// missing key would let a stale inherited one through.
+    var environmentVariables: [String: String] {
+        [
+            "KEEPY_UPPY_EVENT": "session_ended",
+            "KEEPY_UPPY_TOOL": tool ?? "",
+            "KEEPY_UPPY_SESSION_ID": sessionID ?? "",
+            "KEEPY_UPPY_KIND": kind ?? "",
+            "KEEPY_UPPY_ENDED_AT": ISO8601DateFormatter().string(from: endedAt),
+            "KEEPY_UPPY_EXIT_CODE": exitCode.map { String($0) } ?? "",
+            // Fixed format, no locale: a script parses this, and a decimal comma
+            // would break it.
+            "KEEPY_UPPY_DURATION_SECONDS": durationSeconds.map {
+                String(format: "%.3f", locale: Locale(identifier: "en_US_POSIX"), $0)
+            } ?? "",
+        ]
+    }
+
+    /// The webhook body. Unknown values are omitted, which JSON can express and
+    /// an environment cannot.
+    var webhookPayload: [String: Any] {
+        var payload: [String: Any] = [
+            "event": "session_ended",
+            "endedAt": ISO8601DateFormatter().string(from: endedAt),
+        ]
+        if let tool { payload["tool"] = tool }
+        if let sessionID { payload["sessionId"] = sessionID }
+        if let kind { payload["kind"] = kind }
+        if let exitCode { payload["exitCode"] = exitCode }
+        // JSONSerialization raises an Objective-C exception on a non-finite
+        // number, which Swift cannot catch.
+        if let durationSeconds, durationSeconds.isFinite { payload["durationSeconds"] = durationSeconds }
+        return payload
+    }
+}
+
+/// Sessions whose ending the CLI has announced, or is about to, so that the
+/// Agent does not announce them a second time.
+///
+/// The Agent fires the completion action for *every* session of this user that
+/// disappears between two polls. `keepy-uppy run --notify` fires it too, with an
+/// exit code the Agent cannot know — so without this, one finished build would
+/// run the user's script twice. The CLI claims the session **before** stopping
+/// it, which is what makes the ordering safe: by the time the session can be
+/// missing from a poll, the claim is already there.
+///
+/// One defaults key per session rather than one shared list, because two
+/// `keepy-uppy` processes finishing together would otherwise read, modify and
+/// write the same value and lose one of the claims.
+enum SessionCompletionClaims {
+    private static let prefix = "sessionCompletionClaim."
+    /// Then the claim goes. Nothing else would ever remove one for a session
+    /// that ended while no Agent was running.
+    static let lifetime: TimeInterval = 24 * 3600
+
+    private static var defaults: UserDefaults { PreferencesSuite.defaults }
+
+    private static func key(_ sessionID: String) -> String { prefix + sessionID.uppercased() }
+
+    static func claim(_ sessionID: String, now: Date) {
+        let defaults = Self.defaults
+        for (key, value) in defaults.dictionaryRepresentation() where key.hasPrefix(prefix) {
+            if let claimed = value as? Date, now.timeIntervalSince(claimed) < lifetime { continue }
+            defaults.removeObject(forKey: key)
+        }
+        defaults.set(now, forKey: key(sessionID))
+    }
+
+    static func isClaimed(_ sessionID: String) -> Bool {
+        defaults.object(forKey: key(sessionID)) != nil
+    }
 }

@@ -195,6 +195,21 @@ and it covers Ethernet on the same network as well.
 - [ ] Deleting the app while a session is active restores sleep
 - [ ] Two terminals opening 25 sessions each are individually capped at 20 and rate-limited within each connection
 
+**`keepy-uppy run`:**
+
+Exit statuses, signal forwarding and the process group are unit-tested against
+real processes (`ChildProcessTests`). What is left needs the daemon or a real
+terminal.
+
+- [ ] `keepy-uppy run -- sleep 20` in one terminal: `keepy-uppy sessions` in another lists the session, and it is gone the moment `sleep` exits
+- [ ] `keepy-uppy run -- sh -c 'exit 42'; echo $?` prints 42, and `keepy-uppy run -- echo hi 2>/dev/null` prints only `hi`
+- [ ] `keepy-uppy run -- vim` (or `python3`) is fully usable, and Ctrl-Z then `fg` suspends and resumes it
+- [ ] Ctrl-C during `keepy-uppy run -- sh -c 'trap "echo caught; exit 1" INT; while :; do sleep 1; done'` prints `caught` **once**, and no session is left behind
+- [ ] `kill -9` the `keepy-uppy` process with no other `run` live: its session disappears from `keepy-uppy sessions` at once
+- [ ] `keepy-uppy run --notify -- false` with a script configured runs that script exactly **once**, with `KEEPY_UPPY_EXIT_CODE=1` and a duration — the agent's own poll must not announce the same session again
+- [ ] With the daemon stopped and unregistered, `keepy-uppy run -- touch /tmp/ku-ran` exits 125 and does not create the file
+- [ ] `sudo launchctl kill -KILL system/au.com.workwireless.keepy-uppy.helper` during a `run`: within about 15 seconds a session is listed again, and the command never noticed
+
 **Wake modes (`on`'s second axis):**
 
 Only the first item here is checkable from a test suite; the rest are the

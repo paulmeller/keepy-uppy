@@ -50,6 +50,16 @@ enum CLICommand: Equatable {
     /// for why it's a pure local action, run before the XPC connection is
     /// even attempted.
     case finished(tool: String?)
+    /// Runs a command and keeps this Mac awake for exactly as long as it lives.
+    ///
+    /// `command` is everything after `--`, verbatim: the first element is looked
+    /// up on the `PATH` and the rest are its arguments, flags included. It is
+    /// never joined into a string and never handed to a shell.
+    ///
+    /// There is no end condition to carry, because the command *is* the end
+    /// condition, and no persistence either: `run` is the one CLI session that
+    /// is `.clientBound` (`CLI/RunCommand.swift`).
+    case run(command: [String], power: PowerRequest, notify: Bool)
     case setup
     /// Tears down both background-service registrations. The recovery path
     /// for a daemon launchd has wedged: a stale or unresolvable job
@@ -71,7 +81,7 @@ enum CLICommand: Equatable {
 /// runs the link with no arguments and reads stderr as proof the entry resolves
 /// to a runnable binary — so it now reads this instead of a copy of it, and a
 /// ninth verb changes one line.
-let cliUsage = "usage: keepy-uppy on|off|mode|status|sessions|finished|setup|reset"
+let cliUsage = "usage: keepy-uppy on|off|run|mode|status|sessions|finished|setup|reset"
 
 /// Pure: no I/O, no XPC, no process exit — fully testable. `now` is
 /// injected so duration parsing can be tested without depending on the
@@ -85,6 +95,8 @@ func parseCLIArguments(_ args: [String], now: Date = Date()) -> Result<CLIComman
         return parseOn(rest, now: now)
     case "off":
         return parseOff(rest)
+    case "run":
+        return parseRun(rest)
     case "mode":
         return parseMode(rest)
     case "status":
@@ -142,6 +154,15 @@ private struct ArgumentScanner {
         guard index < args.count else { return nil }
         defer { index += 1 }
         return args[index]
+    }
+
+    /// Everything not yet consumed, verbatim, and the end of the pass.
+    ///
+    /// For `run`, whose tail belongs to another program: none of the three rules
+    /// above may be applied to tokens that are not this CLI's to interpret.
+    mutating func remaining() -> [String] {
+        defer { index = args.count }
+        return Array(args[index...])
     }
 
     /// The next token, consumed as `option`'s value. A value that looks like
@@ -433,6 +454,59 @@ private func parseOn(_ args: [String], now: Date) -> Result<CLICommand, CLIParse
                         persistence: .detached,
                         power: PowerRequest(wakeMode: wakeMode.value ?? .clamshell,
                                             keepsDisksAwake: keepDisksAwake.value ?? false)))
+}
+
+/// Asks for the completion action when the thing being watched is done. Shared
+/// by every verb that can know that, so it cannot be spelled two ways.
+let notifyFlag = "--notify"
+
+/// Built from the same lists as `onUsage`, with the same caveat about the
+/// hand-concatenated flags; `CLIRunParsingTests` covers each of them by name.
+private let runUsage = "usage: keepy-uppy run ["
+    + WakeMode.selectingFlags.joined(separator: " | ") + "]"
+    + " [" + keepDisksAwakeFlag + "] [" + notifyFlag + "] -- <command> [args...]"
+
+/// The same flags as `on`, then `--`, then somebody else's command line.
+///
+/// **The `--` is required**, rather than inferred from the first token that is
+/// not a flag. Inference would leave `run make --notify` ambiguous between this
+/// CLI's flag and make's. With the separator, every token has one owner.
+private func parseRun(_ args: [String]) -> Result<CLICommand, CLIParseError> {
+    var scanner = ArgumentScanner(args, verb: "run", usage: runUsage)
+    var wakeMode = ExclusiveChoice<WakeMode>(group: WakeMode.selectingFlags)
+    var keepDisksAwake = ExclusiveChoice<Bool>(group: [keepDisksAwakeFlag])
+    var notify = ExclusiveChoice<Bool>(group: [notifyFlag])
+    var command: [String] = []
+
+    while let token = scanner.next() {
+        if token == "--" {
+            command = scanner.remaining()
+            break
+        }
+        if let mode = WakeMode.selectedBy(flag: token) {
+            if let error = wakeMode.choose(mode, by: token) { return .failure(error) }
+        } else if token == keepDisksAwakeFlag {
+            if let error = keepDisksAwake.choose(true, by: token) { return .failure(error) }
+        } else if token == notifyFlag {
+            if let error = notify.choose(true, by: token) { return .failure(error) }
+        } else if !token.hasPrefix("-") {
+            // The likeliest mistake with this verb, so it gets its own sentence
+            // rather than "unknown option 'make'".
+            return .failure(CLIParseError(
+                message: "put '--' before the command to run, e.g. keepy-uppy run -- \(token); \(runUsage)"))
+        } else {
+            return .failure(scanner.unknownOption(token))
+        }
+    }
+
+    guard let program = command.first, !program.isEmpty else {
+        return .failure(CLIParseError(message: "run needs a command after '--'; \(runUsage)"))
+    }
+    // The absent-flag directions are `on`'s, for `on`'s reasons.
+    return .success(.run(command: command,
+                         power: PowerRequest(wakeMode: wakeMode.value ?? .clamshell,
+                                             keepsDisksAwake: keepDisksAwake.value ?? false),
+                         notify: notify.value ?? false))
 }
 
 /// `mode`'s one option: **which** session. An enum for a single case, in

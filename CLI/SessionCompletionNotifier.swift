@@ -80,13 +80,8 @@ final class SessionCompletionNotifier {
     }
 
     private func environment(for event: SessionCompletionEvent) -> [String: String] {
-        var env = ProcessInfo.processInfo.environment
-        env["KEEPY_UPPY_EVENT"] = "session_ended"
-        env["KEEPY_UPPY_TOOL"] = event.tool ?? ""
-        env["KEEPY_UPPY_SESSION_ID"] = event.sessionID ?? ""
-        env["KEEPY_UPPY_KIND"] = event.kind ?? ""
-        env["KEEPY_UPPY_ENDED_AT"] = ISO8601DateFormatter().string(from: event.endedAt)
-        return env
+        ProcessInfo.processInfo.environment
+            .merging(event.environmentVariables) { _, ours in ours }
     }
 
     private func postWebhookAndWait(urlString: String, event: SessionCompletionEvent) {
@@ -97,14 +92,7 @@ final class SessionCompletionNotifier {
             return
         }
 
-        var payload: [String: Any] = [
-            "event": "session_ended",
-            "endedAt": ISO8601DateFormatter().string(from: event.endedAt),
-        ]
-        if let tool = event.tool { payload["tool"] = tool }
-        if let sessionID = event.sessionID { payload["sessionId"] = sessionID }
-        if let kind = event.kind { payload["kind"] = kind }
-        guard let body = try? JSONSerialization.data(withJSONObject: payload) else { return }
+        guard let body = try? JSONSerialization.data(withJSONObject: event.webhookPayload) else { return }
 
         var request = URLRequest(url: url, timeoutInterval: webhookTimeout)
         request.httpMethod = "POST"
